@@ -1,0 +1,131 @@
+package dev.orbit.launcher.ui
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.orbit.launcher.launcherApp
+import dev.orbit.launcher.search.SearchViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+
+@Composable
+fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val app = context.launcherApp
+    val settings by app.prefs.settings.collectAsStateWithLifecycle()
+    val latestSettings by rememberUpdatedState(settings)
+    val scope = rememberCoroutineScope()
+    val drawer = remember { DrawerState(scope) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    val controller = remember(view) {
+        LauncherController(context, view, app.apps, app.prefs) {
+            // Reset to the home screen once the opened app is in front.
+            scope.launch {
+                delay(400)
+                drawer.snapTo(0f)
+            }
+        }
+    }
+
+    val drawerVisible by remember { derivedStateOf { drawer.progress > 0f } }
+    val drawerMostlyOpen by remember { derivedStateOf { drawer.progress > 0.5f } }
+
+    // Drawer finished opening: pop the keyboard if the user wants that.
+    LaunchedEffect(drawer) {
+        snapshotFlow { drawer.progress >= 1f }.collect { open ->
+            if (open && latestSettings.autoKeyboard) {
+                runCatching { focusRequester.requestFocus() }
+                keyboard?.show()
+            }
+        }
+    }
+    // Drawer closed: clear the search.
+    LaunchedEffect(drawer) {
+        snapshotFlow { drawer.progress <= 0f }.collect { closed ->
+            if (closed) {
+                vm.setQuery("")
+                focusManager.clearFocus(force = true)
+                keyboard?.hide()
+            }
+        }
+    }
+    // Home button while the drawer is open closes it.
+    LaunchedEffect(homePresses) {
+        homePresses.collect { drawer.animateTo(0f) }
+    }
+    BackHandler(enabled = drawerVisible) { drawer.animateTo(0f) }
+
+    // Light status-bar icons over the wallpaper, dark ones over a light drawer.
+    val dark = isSystemInDarkTheme()
+    LaunchedEffect(drawerMostlyOpen, dark) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            val light = drawerMostlyOpen && !dark
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+
+    CompositionLocalProvider(LocalController provides controller) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+            HomeScreen(
+                drawer = drawer,
+                heightPx = heightPx,
+                settings = settings,
+                onOpenSearch = {
+                    runCatching { focusRequester.requestFocus() }
+                    keyboard?.show()
+                    drawer.animateTo(1f)
+                },
+                modifier = Modifier.graphicsLayer {
+                    val p = drawer.progress
+                    alpha = 1f - p
+                    val s = 1f - 0.05f * p
+                    scaleX = s
+                    scaleY = s
+                },
+            )
+
+            AppDrawer(
+                vm = vm,
+                drawer = drawer,
+                heightPx = heightPx,
+                settings = settings,
+                focusRequester = focusRequester,
+                modifier = Modifier.graphicsLayer {
+                    val p = drawer.progress
+                    // Slides up from the bottom and fades in; fully off-screen (and untouchable) when closed.
+                    translationY = (1f - p) * heightPx
+                    alpha = (p * 1.5f).coerceAtMost(1f)
+                },
+            )
+        }
+    }
+}

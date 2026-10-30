@@ -1,0 +1,120 @@
+package dev.orbit.launcher.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class EnterAction { TOP_RESULT, WEB_SEARCH }
+enum class WebTarget { GOOGLE_APP, BROWSER }
+
+/** Everything the user can change in Orbit settings. */
+data class LauncherSettings(
+    // Search sources
+    val searchShortcuts: Boolean = true,
+    val searchContacts: Boolean = true,
+    val searchSettings: Boolean = true,
+    val searchFiles: Boolean = true,
+    val calculator: Boolean = true,
+    val webSuggestions: Boolean = true,
+    // Behaviour
+    val autoKeyboard: Boolean = false,
+    val enterAction: EnterAction = EnterAction.TOP_RESULT,
+    val webTarget: WebTarget = WebTarget.GOOGLE_APP,
+    val swipeDownNotifications: Boolean = true,
+    // Look
+    val themedIcons: Boolean = false,
+    val columns: Int = 5,
+    val showDate: Boolean = true,
+)
+
+class Prefs(context: Context) {
+    private val sp: SharedPreferences =
+        context.getSharedPreferences("orbit_settings", Context.MODE_PRIVATE)
+    private val usage: SharedPreferences =
+        context.getSharedPreferences("orbit_usage", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(read())
+    val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
+
+    private val _dock = MutableStateFlow(readDock())
+    /** Keys of apps pinned to the dock, or null if the user never customised it. */
+    val dock: StateFlow<List<String>?> = _dock.asStateFlow()
+
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == KEY_DOCK) _dock.value = readDock() else _settings.value = read()
+    }
+
+    init {
+        sp.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    private fun read() = LauncherSettings(
+        searchShortcuts = sp.getBoolean("search_shortcuts", true),
+        searchContacts = sp.getBoolean("search_contacts", true),
+        searchSettings = sp.getBoolean("search_settings", true),
+        searchFiles = sp.getBoolean("search_files", true),
+        calculator = sp.getBoolean("calculator", true),
+        webSuggestions = sp.getBoolean("web_suggestions", true),
+        autoKeyboard = sp.getBoolean("auto_keyboard", false),
+        enterAction = enumOr(sp.getString("enter_action", null), EnterAction.TOP_RESULT),
+        webTarget = enumOr(sp.getString("web_target", null), WebTarget.GOOGLE_APP),
+        swipeDownNotifications = sp.getBoolean("swipe_down_notifications", true),
+        themedIcons = sp.getBoolean("themed_icons", false),
+        columns = sp.getInt("columns", 5),
+        showDate = sp.getBoolean("show_date", true),
+    )
+
+    fun update(block: (LauncherSettings) -> LauncherSettings) {
+        val s = block(_settings.value)
+        sp.edit()
+            .putBoolean("search_shortcuts", s.searchShortcuts)
+            .putBoolean("search_contacts", s.searchContacts)
+            .putBoolean("search_settings", s.searchSettings)
+            .putBoolean("search_files", s.searchFiles)
+            .putBoolean("calculator", s.calculator)
+            .putBoolean("web_suggestions", s.webSuggestions)
+            .putBoolean("auto_keyboard", s.autoKeyboard)
+            .putString("enter_action", s.enterAction.name)
+            .putString("web_target", s.webTarget.name)
+            .putBoolean("swipe_down_notifications", s.swipeDownNotifications)
+            .putBoolean("themed_icons", s.themedIcons)
+            .putInt("columns", s.columns)
+            .putBoolean("show_date", s.showDate)
+            .apply()
+        _settings.value = s
+    }
+
+    // ---- Dock ----
+
+    private fun readDock(): List<String>? =
+        sp.getString(KEY_DOCK, null)?.split('\n')?.filter { it.isNotBlank() }
+
+    fun setDock(keys: List<String>) {
+        sp.edit().putString(KEY_DOCK, keys.joinToString("\n")).apply()
+        _dock.value = keys
+    }
+
+    // ---- Launch counts (used to rank apps and fill "Suggested") ----
+
+    private val _launchCounts = MutableStateFlow(readCounts())
+    val launchCounts: StateFlow<Map<String, Int>> = _launchCounts.asStateFlow()
+
+    private fun readCounts(): Map<String, Int> =
+        usage.all.mapNotNull { (k, v) -> (v as? Int)?.let { k to it } }.toMap()
+
+    fun recordLaunch(key: String) {
+        val n = (usage.getInt(key, 0) + 1)
+        usage.edit().putInt(key, n).apply()
+        _launchCounts.value = _launchCounts.value + (key to n)
+    }
+
+    private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+        name?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+
+    companion object {
+        private const val KEY_DOCK = "dock"
+        const val MAX_DOCK = 5
+    }
+}

@@ -42,8 +42,16 @@ class Prefs(context: Context) {
     /** Keys of apps pinned to the dock, or null if the user never customised it. */
     val dock: StateFlow<List<String>?> = _dock.asStateFlow()
 
+    private val _home = MutableStateFlow(readHome())
+    /** Home-screen grid: cell index (row * HOME_STRIDE + column) → app key. */
+    val home: StateFlow<Map<Int, String>> = _home.asStateFlow()
+
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == KEY_DOCK) _dock.value = readDock() else _settings.value = read()
+        when (key) {
+            KEY_DOCK -> _dock.value = readDock()
+            KEY_HOME -> _home.value = readHome()
+            else -> _settings.value = read()
+        }
     }
 
     init {
@@ -96,6 +104,19 @@ class Prefs(context: Context) {
         _dock.value = keys
     }
 
+    // ---- Home grid ----
+
+    private fun readHome(): Map<Int, String> =
+        sp.getString(KEY_HOME, null).orEmpty().split('\n').mapNotNull { line ->
+            val i = line.indexOf('=')
+            if (i <= 0) null else line.substring(0, i).toIntOrNull()?.let { it to line.substring(i + 1) }
+        }.toMap()
+
+    fun setHome(cells: Map<Int, String>) {
+        sp.edit().putString(KEY_HOME, cells.entries.joinToString("\n") { "${it.key}=${it.value}" }).apply()
+        _home.value = cells.toMap()
+    }
+
     // ---- Launch counts (used to rank apps and fill "Suggested") ----
 
     private val _launchCounts = MutableStateFlow(readCounts())
@@ -115,6 +136,10 @@ class Prefs(context: Context) {
 
     companion object {
         private const val KEY_DOCK = "dock"
+        private const val KEY_HOME = "home_grid"
         const val MAX_DOCK = 5
+        const val HOME_ROWS = 5
+        /** Cells are stored as row * 8 + column, so switching 4/5 columns doesn't scramble them. */
+        const val HOME_STRIDE = 8
     }
 }

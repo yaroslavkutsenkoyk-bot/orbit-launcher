@@ -18,6 +18,9 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import dev.orbit.launcher.data.AppEntry
 import dev.orbit.launcher.data.AppRepository
+import dev.orbit.launcher.data.DragSource
+import dev.orbit.launcher.data.DropTarget
+import dev.orbit.launcher.data.HomeLayout
 import dev.orbit.launcher.data.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -68,6 +71,36 @@ class LauncherController(
         }
         prefs.setDock(dock)
     }
+
+    // ---------------------------------------------------------------- home grid
+
+    private fun layout() = HomeLayout(prefs.home.value, currentDock())
+
+    private fun apply(outcome: HomeLayout.Outcome) {
+        when (outcome) {
+            is HomeLayout.Outcome.Changed -> {
+                prefs.setHome(outcome.layout.home)
+                prefs.setDock(outcome.layout.dock)
+            }
+            is HomeLayout.Outcome.Refused -> Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
+            HomeLayout.Outcome.Unchanged -> Unit
+        }
+    }
+
+    fun drop(app: AppEntry, from: DragSource, to: DropTarget) =
+        apply(layout().drop(app.key, from, to, prefs.settings.value.columns))
+
+    fun isOnHome(app: AppEntry) = app.key in prefs.home.value.values
+
+    fun addToHome(app: AppEntry) {
+        val l = layout()
+        val cell = l.firstFree(prefs.settings.value.columns)
+            ?: return apply(HomeLayout.Outcome.Refused("No room on the home screen"))
+        apply(l.drop(app.key, DragSource.Drawer, DropTarget.HomeCell(cell), prefs.settings.value.columns))
+    }
+
+    fun removeFromHome(app: AppEntry) =
+        apply(layout().drop(app.key, DragSource.Drawer, DropTarget.Remove, prefs.settings.value.columns))
 }
 
 val LocalController = staticCompositionLocalOf<LauncherController> { error("No LauncherController") }

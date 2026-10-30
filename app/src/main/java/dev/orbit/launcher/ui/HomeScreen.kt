@@ -44,6 +44,18 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.orbit.launcher.Actions
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import dev.orbit.launcher.data.DragSource
+import dev.orbit.launcher.data.DropTarget
+import dev.orbit.launcher.data.Prefs
 import dev.orbit.launcher.data.LauncherSettings
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -93,20 +105,19 @@ fun HomeScreen(
             )
             .systemBarsPadding(),
     ) {
-        if (settings.showDate) {
-            AtAGlance(Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 40.dp))
-        }
-
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-        ) {
+        Column(Modifier.fillMaxSize().padding(bottom = 12.dp)) {
+            if (settings.showDate) {
+                AtAGlance(Modifier.padding(start = 24.dp, top = 40.dp, bottom = 8.dp))
+            } else {
+                Spacer(Modifier.height(24.dp))
+            }
+            HomeGrid(settings, Modifier.weight(1f).fillMaxWidth())
             Dock(settings)
             Spacer(Modifier.height(8.dp))
             SearchPill(onOpenSearch)
         }
+
+        RemoveZone(Modifier.align(Alignment.TopCenter).padding(top = 16.dp))
 
         Box(Modifier.align(Alignment.Center)) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -155,26 +166,109 @@ private fun AtAGlance(modifier: Modifier = Modifier) {
 @Composable
 private fun Dock(settings: LauncherSettings) {
     val controller = LocalController.current
+    val drag = LocalDrag.current
     val apps by controller.repo.apps.collectAsState()
     val pinned by controller.prefs.dock.collectAsState()
     val dock = remember(apps, pinned) {
         (pinned ?: controller.repo.defaultDock()).mapNotNull { key -> apps.firstOrNull { it.key == key } }
     }
-    if (dock.isEmpty()) return
+    SideEffect { drag.dockCount = dock.size }
+    val hover = if (drag.active) drag.targetAt(drag.position) else null
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .heightIn(min = 72.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(
+                if (hover is DropTarget.DockSlot) Color.White.copy(alpha = 0.18f) else Color.Transparent
+            )
+            .onGloballyPositioned { drag.dockBounds = it.boundsInWindow() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        dock.forEach { app ->
+        dock.forEachIndexed { index, app ->
             AppGridItem(
                 app = app,
                 themed = settings.themedIcons,
                 iconSize = 56.dp,
                 showLabel = false,
+                source = DragSource.Dock(index),
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+/** The app grid on the home screen. Long-press an icon and drag to move it. */
+@Composable
+private fun HomeGrid(settings: LauncherSettings, modifier: Modifier = Modifier) {
+    val controller = LocalController.current
+    val drag = LocalDrag.current
+    val apps by controller.repo.apps.collectAsState()
+    val home by controller.prefs.home.collectAsState()
+    val byKey = remember(apps) { apps.associateBy { it.key } }
+    val columns = settings.columns
+    SideEffect { drag.homeColumns = columns }
+    val hover = if (drag.active) drag.targetAt(drag.position) else null
+    val highlight = Color.White.copy(alpha = 0.18f)
+
+    Column(
+        modifier
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .onGloballyPositioned { drag.homeBounds = it.boundsInWindow() },
+    ) {
+        for (row in 0 until Prefs.HOME_ROWS) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                for (col in 0 until columns) {
+                    val cell = row * Prefs.HOME_STRIDE + col
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(2.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (hover == DropTarget.HomeCell(cell)) highlight else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        home[cell]?.let(byKey::get)?.let { app ->
+                            AppGridItem(
+                                app = app,
+                                themed = settings.themedIcons,
+                                onWallpaper = true,
+                                source = DragSource.Home(cell),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Appears at the top while you drag an app from the home screen or dock. */
+@Composable
+private fun RemoveZone(modifier: Modifier = Modifier) {
+    val drag = LocalDrag.current
+    val visible = drag.active && drag.source !is DragSource.Drawer
+    DisposableEffect(visible) {
+        if (!visible) drag.removeBounds = null
+        onDispose { drag.removeBounds = null }
+    }
+    if (!visible) return
+    val hovering = drag.targetAt(drag.position) == DropTarget.Remove
+    Surface(
+        shape = CircleShape,
+        color = if (hovering) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (hovering) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.onGloballyPositioned { drag.removeBounds = it.boundsInWindow() },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Close, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Remove", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

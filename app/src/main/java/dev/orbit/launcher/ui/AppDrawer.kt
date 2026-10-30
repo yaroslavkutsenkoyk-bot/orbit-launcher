@@ -63,9 +63,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.orbit.launcher.Actions
 import dev.orbit.launcher.data.AppEntry
-import dev.orbit.launcher.data.EnterAction
 import dev.orbit.launcher.data.LauncherSettings
 import dev.orbit.launcher.search.SearchViewModel
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.withStyle
+import dev.orbit.launcher.search.EnterTarget
+import dev.orbit.launcher.search.Ghost
+import dev.orbit.launcher.search.enterTarget
+import dev.orbit.launcher.search.ghostFor
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
@@ -87,9 +101,10 @@ fun AppDrawer(
     val apps by controller.repo.apps.collectAsStateWithLifecycle()
     val counts by controller.prefs.launchCounts.collectAsStateWithLifecycle()
 
+    val drag = LocalDrag.current
     val gridState = rememberLazyGridState()
     LaunchedEffect(drawer) {
-        snapshotFlow { drawer.progress == 0f }.distinctUntilChanged().filter { it }.collect {
+        snapshotFlow { drawer.progress == 0f && !drag.active }.distinctUntilChanged().filter { it }.collect {
             gridState.scrollToItem(0)
         }
     }
@@ -127,19 +142,31 @@ fun AppDrawer(
         }
     }
 
+    val scope = rememberCoroutineScope()
+
+    // What Enter will do, shown as grey text in the search box. Only once results match what's typed.
+    val ghost = remember(query, results, settings.enterAction, settings.webTarget) {
+        if (query.isBlank() || results.query != query.trim()) null
+        else ghostFor(query, results.enterTarget(settings.enterAction), settings.webTarget)
+    }
+
     fun onEnter() {
         val q = query.trim()
         if (q.isEmpty()) return
-        val r = results.takeIf { it.query == q }
-        if (settings.enterAction == EnterAction.TOP_RESULT && r != null) {
-            r.apps.firstOrNull()?.let { controller.launchApp(it, null); return }
-            r.shortcuts.firstOrNull()?.let { controller.launchShortcut(it.info, null); return }
-            r.contacts.firstOrNull()?.let { c -> controller.perform { Actions.openContact(it, c) }; return }
-            r.settings.firstOrNull()?.let { s -> controller.perform { Actions.start(it, s.intent) }; return }
-            r.files.firstOrNull()?.let { f -> controller.perform { Actions.openFile(it, f) }; return }
+        scope.launch {
+            // If Enter comes before the results for the latest keystroke, wait briefly for them,
+            // so Enter always does what the grey hint says.
+            val r = withTimeoutOrNull(1500) { vm.results.first { it.query == q } }
+            when (val t = r?.enterTarget(settings.enterAction) ?: EnterTarget.Web) {
+                is EnterTarget.App -> controller.launchApp(t.app, null)
+                is EnterTarget.Shortcut -> controller.launchShortcut(t.hit.info, null)
+                is EnterTarget.Contact -> controller.perform { Actions.openContact(it, t.hit) }
+                is EnterTarget.Setting -> controller.perform { Actions.start(it, t.hit.intent) }
+                is EnterTarget.File -> controller.perform { Actions.openFile(it, t.hit) }
+                is EnterTarget.Calc -> Actions.copy(context, t.hit.value)
+                EnterTarget.Web -> controller.perform { Actions.webSearch(it, q, settings.webTarget) }
+            }
         }
-        // Nothing on the phone matched (or you prefer it): search Google.
-        controller.perform { Actions.webSearch(it, q, settings.webTarget) }
     }
 
     Column(
@@ -152,6 +179,7 @@ fun AppDrawer(
     ) {
         SearchField(
             query = query,
+            ghost = ghost,
             onQueryChange = vm::setQuery,
             onEnter = ::onEnter,
             onSettings = { Actions.openLauncherSettings(context) },
@@ -186,6 +214,7 @@ fun AppDrawer(
 @Composable
 private fun SearchField(
     query: String,
+    ghost: Ghost?,
     onQueryChange: (String) -> Unit,
     onEnter: () -> Unit,
     onSettings: () -> Unit,
@@ -197,6 +226,10 @@ private fun SearchField(
     LaunchedEffect(query) {
         if (query != field.text) field = TextFieldValue(query, TextRange(query.length))
     }
+    // Grey hint only while the cursor sits at the end of what you typed, like a browser.
+    val atEnd = field.selection.collapsed && field.selection.end == field.text.length
+    val ghostText = if (ghost != null && atEnd && field.text.isNotEmpty()) ghost.render(field.text) else ""
+    val ghostColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     Box(modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         TextField(
             value = field,
@@ -217,6 +250,8 @@ private fun SearchField(
                 }
             },
             singleLine = true,
+            visualTransformation = if (ghostText.isEmpty()) VisualTransformation.None
+                else GhostTransformation(ghostText, ghostColor),
             shape = CircleShape,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -233,6 +268,24 @@ private fun SearchField(
             keyboardActions = KeyboardActions(onSearch = { onEnter() }),
         )
     }
+}
+
+/** Draws [ghost] after the real text without making it part of it (the cursor can't enter it). */
+private class GhostTransformation(private val ghost: String, private val color: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val out = buildAnnotatedString {
+            append(text)
+            withStyle(SpanStyle(color = color)) { append(ghost) }
+        }
+        val length = text.length
+        return TransformedText(out, object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset
+            override fun transformedToOriginal(offset: Int) = offset.coerceAtMost(length)
+        })
+    }
+
+    override fun equals(other: Any?) = other is GhostTransformation && other.ghost == ghost && other.color == color
+    override fun hashCode() = ghost.hashCode() * 31 + color.hashCode()
 }
 
 @Composable

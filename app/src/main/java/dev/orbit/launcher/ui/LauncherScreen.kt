@@ -24,6 +24,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.orbit.launcher.launcherApp
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.orbit.launcher.data.DragSource
+import kotlin.math.roundToInt
 import dev.orbit.launcher.search.SearchViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +61,19 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
         }
     }
 
+    val drag = remember(controller) {
+        AppDragState(
+            onStart = { from ->
+                if (from is DragSource.Drawer) {
+                    // Dragging out of the drawer: drop it away so the home screen is underneath.
+                    keyboard?.hide()
+                    drawer.animateTo(0f)
+                }
+            },
+            onDrop = { item, from, to -> controller.drop(item, from, to) },
+        )
+    }
+
     val drawerVisible by remember { derivedStateOf { drawer.progress > 0f } }
     val drawerMostlyOpen by remember { derivedStateOf { drawer.progress > 0.5f } }
 
@@ -66,7 +88,8 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
     }
     // Drawer closed: clear the search.
     LaunchedEffect(drawer) {
-        snapshotFlow { drawer.progress <= 0f }.collect { closed ->
+        // Waits until a drag that started in the drawer is dropped, so the dragged icon stays alive.
+        snapshotFlow { drawer.progress <= 0f && !drag.active }.collect { closed ->
             if (closed) {
                 vm.setQuery("")
                 focusManager.clearFocus(force = true)
@@ -91,8 +114,9 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
         }
     }
 
-    CompositionLocalProvider(LocalController provides controller) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalController provides controller, LocalDrag provides drag) {
+        val rootCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { rootCoords[0] = it }) {
             val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
             HomeScreen(
@@ -126,6 +150,26 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
                     alpha = (p * 1.5f).coerceAtMost(1f)
                 },
             )
+
+            // The icon following your finger while you move an app.
+            drag.item?.let { item ->
+                val iconSize = 60.dp
+                val half = with(LocalDensity.current) { iconSize.toPx() / 2f }
+                AppIcon(
+                    item, iconSize, settings.themedIcons,
+                    Modifier
+                        .offset {
+                            val p = rootCoords[0]?.takeIf { it.isAttached }?.windowToLocal(drag.position) ?: drag.position
+                            IntOffset((p.x - half).roundToInt(), (p.y - half * 1.6f).roundToInt())
+                        }
+                        .graphicsLayer {
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            shadowElevation = 12f
+                            shape = CircleShape
+                        },
+                )
+            }
         }
     }
 }

@@ -37,6 +37,8 @@ data class SearchResults(
     val contacts: List<ContactHit> = emptyList(),
     val settings: List<SettingHit> = emptyList(),
     val files: List<FileHit> = emptyList(),
+    /** Match score of apps.first() (see Matcher), so a weak app match doesn't win Enter. */
+    val topAppScore: Int = 0,
 ) {
     /** False when nothing on the phone matched — the drawer then leads with Google. */
     val hasLocalMatches: Boolean

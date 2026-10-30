@@ -132,6 +132,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
             contacts = if (s.searchContacts) this.contacts.search(q) else emptyList(),
             settings = if (s.searchSettings) settingsSearch.search(q) else emptyList(),
             files = if (s.searchFiles) this.files.search(q) else emptyList(),
+            topAppScore = scored.firstOrNull()?.second ?: 0,
         )
     }
 }

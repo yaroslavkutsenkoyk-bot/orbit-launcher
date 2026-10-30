@@ -12,8 +12,8 @@ android {
         applicationId = "dev.orbit.launcher"
         minSdk = 31          // Android 12+: Material You colours, modern LauncherApps APIs
         targetSdk = 36       // runs fine on Android 17
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     // One fixed key, so every build (GitHub or Android Studio) installs over the previous one
@@ -45,6 +45,18 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            // If Robolectric's Android runtime jar has been placed here, use it instead of downloading.
+            val jars = rootProject.file(".robolectric-jars")
+            if (jars.isDirectory) {
+                test.systemProperty("robolectric.offline", "true")
+                test.systemProperty("robolectric.dependency.dir", jars.absolutePath)
+            }
+        }
+    }
 }
 
 kotlin {
@@ -71,4 +83,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
+    // Gesture tests run on the JVM with Robolectric (no phone needed): ./gradlew test
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -82,7 +84,17 @@ fun SearchResultsList(
     val ready = results.query == query
     val nothingLocal = ready && !results.hasLocalMatches
 
+    // New results always start at the top. Without this, the list keeps whichever section was
+    // first before (e.g. the Google row) in view when apps appear above it while you type.
+    val listState = rememberLazyListState()
+    val shown = remember { arrayOfNulls<SearchResults>(1) }
+    if (shown[0] !== results) {
+        shown[0] = results
+        listState.requestScrollToItem(0)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottom + 16.dp),
     ) {

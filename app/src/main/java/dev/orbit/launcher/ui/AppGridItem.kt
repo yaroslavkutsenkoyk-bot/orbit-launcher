@@ -1,8 +1,6 @@
 package dev.orbit.launcher.ui
 
 import android.content.pm.ShortcutInfo
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,14 +18,24 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -49,7 +57,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** An app icon (+ label) that opens on tap and shows shortcuts on long-press, like Pixel. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppGridItem(
     app: AppEntry,
@@ -66,7 +73,6 @@ fun AppGridItem(
     var menuOpen by remember { mutableStateOf(false) }
     val token = remember { Any() }
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val startDistance = with(LocalDensity.current) { 10.dp.toPx() }
     val latestSource by rememberUpdatedState(source)
 
     // If this icon disappears mid-drag (app uninstalled...), don't leave a ghost on screen.
@@ -74,39 +80,49 @@ fun AppGridItem(
 
     // The icon you're dragging off the home screen or dock leaves an empty spot behind.
     val hidden = source !is DragSource.Drawer && drag.isOwnedBy(token) && drag.active
+    var lifted by remember { mutableStateOf(false) }
+    val lift by animateFloatAsState(if (lifted) 1.12f else 1f, label = "lift")
+    val haptics = LocalHapticFeedback.current
+    val interactions = remember { MutableInteractionSource() }
+
+    fun window(local: Offset): Offset = coords[0]?.takeIf { it.isAttached }?.localToWindow(local) ?: local
 
     Box(modifier.alpha(if (hidden) 0f else 1f)) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .graphicsLayer { scaleX = lift; scaleY = lift }
                 .clip(RoundedCornerShape(16.dp))
+                .indication(interactions, ripple())
                 .onGloballyPositioned { coords[0] = it }
-                // Long-press shows the menu; start moving and it turns into a drag, like Pixel.
-                .pointerInput(app.key) {
-                    var travelled = 0f
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { travelled = 0f },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            val c = coords[0]?.takeIf { it.isAttached } ?: return@detectDragGesturesAfterLongPress
-                            val at = c.localToWindow(change.position)
-                            if (drag.isOwnedBy(token)) {
-                                drag.position = at
-                            } else if (!drag.active) {
-                                travelled += amount.getDistance()
-                                if (travelled > startDistance) {
-                                    menuOpen = false
-                                    drag.start(token, app, latestSource, at)
-                                }
-                            }
-                        },
-                        onDragEnd = { drag.finish(token) },
-                        onDragCancel = { drag.cancel(token) },
-                    )
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    onClick(label = "Open") { controller.launchApp(app, bounds.rect); true }
+                    onLongClick(label = "More options") { menuOpen = true; true }
                 }
-                .combinedClickable(
-                    onClick = { controller.launchApp(app, bounds.rect) },
-                    onLongClick = { menuOpen = true }, // combinedClickable already vibrates
+                // Tap opens; long-press then move drags; long-press and let go shows the menu.
+                .appIconGestures(
+                    key = app.key,
+                    interactionSource = interactions,
+                    onTap = { controller.launchApp(app, bounds.rect) },
+                    onLongPress = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        lifted = true
+                    },
+                    onMenu = {
+                        lifted = false
+                        menuOpen = true
+                    },
+                    onDragStart = { local ->
+                        lifted = false
+                        drag.start(token, app, latestSource, window(local))
+                    },
+                    onDrag = { local -> if (drag.isOwnedBy(token)) drag.position = window(local) },
+                    onDragEnd = { drag.finish(token) },
+                    onCancel = {
+                        lifted = false
+                        drag.cancel(token)
+                    },
                 )
                 .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

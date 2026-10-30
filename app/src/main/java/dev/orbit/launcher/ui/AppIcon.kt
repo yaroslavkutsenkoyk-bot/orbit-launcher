@@ -10,7 +10,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,9 +33,13 @@ fun AppIcon(app: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Modif
     val sizePx = with(LocalDensity.current) { size.roundToPx() }
     // Monochrome layers are 108dp with the glyph in the middle 72dp, so load them larger.
     val loadPx = if (themed) sizePx * 3 / 2 else sizePx
-    val icon: IconImage? by produceState(repo.cachedIcon(app, loadPx, themed), app.key, loadPx, themed) {
-        if (value == null) value = withContext(Dispatchers.IO) { repo.loadIcon(app, loadPx, themed) }
+    // State is created per app: when this slot is reused for a different app (search results
+    // changing as you type), it starts from that app's icon, never the previous one's.
+    val state = remember(app.key, loadPx, themed) { mutableStateOf(repo.cachedIcon(app, loadPx, themed)) }
+    LaunchedEffect(state) {
+        if (state.value == null) state.value = withContext(Dispatchers.IO) { repo.loadIcon(app, loadPx, themed) }
     }
+    val icon: IconImage? by state
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         val img = icon
         when {
@@ -60,9 +66,9 @@ fun AppIcon(app: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Modif
 fun ShortcutIcon(info: ShortcutInfo, size: Dp, modifier: Modifier = Modifier) {
     val repo = LocalContext.current.launcherApp.apps
     val sizePx = with(LocalDensity.current) { size.roundToPx() }
-    val bmp: ImageBitmap? by produceState<ImageBitmap?>(null, info.id, info.`package`, sizePx) {
-        value = withContext(Dispatchers.IO) { repo.shortcutIcon(info, sizePx) }
-    }
+    val state = remember(info.`package`, info.id, info.userHandle, sizePx) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(state) { state.value = withContext(Dispatchers.IO) { repo.shortcutIcon(info, sizePx) } }
+    val bmp: ImageBitmap? by state
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) {

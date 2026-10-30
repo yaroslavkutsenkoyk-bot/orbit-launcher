@@ -45,7 +45,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,7 +129,9 @@ fun SearchResultsList(
                     results.apps.chunked(settings.columns).forEach { row ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                             row.forEach { app ->
-                                AppGridItem(app, themed = settings.themedIcons, modifier = Modifier.weight(1f))
+                                key(app.key) {
+                                    AppGridItem(app, themed = settings.themedIcons, modifier = Modifier.weight(1f))
+                                }
                             }
                             repeat(settings.columns - row.size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -154,7 +158,7 @@ fun SearchResultsList(
         if (results.contacts.isNotEmpty()) {
             item(key = "contacts") {
                 ResultCard("Contacts") {
-                    results.contacts.forEach { ContactRow(it) }
+                    results.contacts.forEach { key(it.id) { ContactRow(it) } }
                 }
             }
         }
@@ -177,7 +181,7 @@ fun SearchResultsList(
         if (results.files.isNotEmpty()) {
             item(key = "files") {
                 ResultCard("Files") {
-                    results.files.forEach { FileRow(it) }
+                    results.files.forEach { key(it.uri) { FileRow(it) } }
                 }
             }
         }
@@ -269,14 +273,16 @@ private fun IconCircle(icon: ImageVector) {
 private fun ContactRow(c: ContactHit) {
     val controller = LocalController.current
     val context = LocalContext.current
-    val photo: ImageBitmap? by produceState<ImageBitmap?>(null, c.photoUri) {
-        val uri = c.photoUri ?: return@produceState
-        value = withContext(Dispatchers.IO) {
+    val photoState = remember(c.id, c.photoUri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(photoState) {
+        val uri = c.photoUri ?: return@LaunchedEffect
+        photoState.value = withContext(Dispatchers.IO) {
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
             }.getOrNull()
         }
     }
+    val photo by photoState
     ResultRow(
         leading = {
             val p = photo
@@ -317,13 +323,15 @@ private fun ContactRow(c: ContactHit) {
 private fun FileRow(f: FileHit) {
     val controller = LocalController.current
     val context = LocalContext.current
-    val thumb: ImageBitmap? by produceState<ImageBitmap?>(null, f.uri) {
+    val thumbState = remember(f.uri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(thumbState) {
         if (f.kind == FileKind.IMAGE || f.kind == FileKind.VIDEO) {
-            value = withContext(Dispatchers.IO) {
+            thumbState.value = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.loadThumbnail(f.uri, Size(160, 160), null).asImageBitmap() }.getOrNull()
             }
         }
     }
+    val thumb by thumbState
     ResultRow(
         leading = {
             val t = thumb

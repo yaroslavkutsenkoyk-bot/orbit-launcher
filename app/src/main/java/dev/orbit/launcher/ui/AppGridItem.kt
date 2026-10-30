@@ -154,6 +154,7 @@ fun AppGridItem(
 private fun AppMenu(app: AppEntry, expanded: Boolean, onDismiss: () -> Unit, bounds: BoundsRef, source: DragSource) {
     val controller = LocalController.current
     val shortcuts: List<ShortcutInfo> by produceState<List<ShortcutInfo>>(emptyList(), app.key, expanded) {
+        value = emptyList()
         if (expanded) value = withContext(Dispatchers.IO) { controller.repo.shortcutsFor(app).take(4) }
     }
     DropdownMenu(

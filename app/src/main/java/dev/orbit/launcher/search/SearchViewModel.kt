@@ -55,6 +55,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Warm up the shortcut index so the first search is instant.
         viewModelScope.launch(Dispatchers.IO) { runCatching { shortcuts() } }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { settingsSearch.warmUp() } }
     }
 
     val results: StateFlow<SearchResults> =

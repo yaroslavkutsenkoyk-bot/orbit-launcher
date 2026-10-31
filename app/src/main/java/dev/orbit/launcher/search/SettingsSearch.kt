@@ -5,11 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import dev.orbit.launcher.SettingsActivity
+import dev.orbit.launcher.search.settings.SettingsGraph
+import dev.orbit.launcher.search.settings.SettingsIndex
 
 /**
- * Android doesn't let third-party launchers query the Settings app's own search index,
- * so this is a curated list of public Settings screens with the words people type for them.
- * Screens your ROM doesn't have are filtered out automatically.
+ * Every setting on the phone:
+ *  - [SettingsIndex]: every titled row of your ROM's Settings app, in your language, opening the
+ *    exact screen with the row highlighted.
+ *  - The list below: main screens with the words people actually type for them ("gps",
+ *    "flight mode", "dnd"), which the Settings app itself doesn't always list as keywords.
  */
 class SettingsSearch(private val context: Context) {
 
@@ -69,17 +73,44 @@ class SettingsSearch(private val context: Context) {
         return list
     }
 
-    /** Call off the main thread (the first call resolves intents). */
-    fun search(query: String, limit: Int = 3): List<SettingHit> {
+    val index = SettingsIndex(context)
+
+    /** Builds the index ahead of time so the first search is instant. Call off the main thread. */
+    fun warmUp() {
+        resolvedEntries()
+        index.entries()
+    }
+
+    /** Call off the main thread. */
+    fun search(query: String, limit: Int = 4): List<SettingHit> {
         if (query.length < 2) return emptyList()
-        return resolvedEntries()
-            .map { (e, intent) ->
-                val score = maxOf(Matcher.score(query, e.title), (e.keywords.maxOfOrNull { Matcher.score(query, it) } ?: 0) - 50)
-                Triple(e, intent, score)
-            }
-            .filter { it.third >= 400 }
-            .sortedByDescending { it.third }
+        val hits = ArrayList<Pair<SettingHit, Int>>()
+
+        for ((e, intent) in resolvedEntries()) {
+            val score = maxOf(Matcher.score(query, e.title), (e.keywords.maxOfOrNull { Matcher.score(query, it) } ?: 0) - 50)
+            if (score >= 400) hits += SettingHit(e.title, intent, null) to score
+        }
+
+        // Loose matches (letters in order, a typo) are fine among 40 screens, but among a thousand
+        // settings they're noise — so the full index needs a closer match.
+        val minScore = if (query.length >= 5) 400 else 600
+        for (ix in index.entries()) {
+            val e = ix.entry
+            val score = SettingsGraph.score(query, e) { q, t -> Matcher.score(q, t) }
+            if (score < minScore) continue
+            // Small nudge: a whole screen beats a row with the same name.
+            val bonus = if (e.isScreen) 3 else 0
+            hits += SettingHit(e.title, ix.intent, e.path.takeLast(2).joinToString(" › ").ifEmpty { null }) to score + bonus
+        }
+
+        return hits
+            .sortedWith(compareByDescending<Pair<SettingHit, Int>> { it.second }.thenBy { it.first.title.length })
+            .distinctBy { it.first.title.lowercase() + "|" + it.first.path.orEmpty().lowercase() }
+            // Same name twice (e.g. "Dark theme" under Display and under Accessibility) is fine;
+            // three times is clutter.
+            .groupBy { it.first.title.lowercase() }.values.flatMap { it.take(2) }
+            .sortedWith(compareByDescending<Pair<SettingHit, Int>> { it.second }.thenBy { it.first.title.length })
             .take(limit)
-            .map { (e, intent, _) -> SettingHit(e.title, intent) }
+            .map { it.first }
     }
 }

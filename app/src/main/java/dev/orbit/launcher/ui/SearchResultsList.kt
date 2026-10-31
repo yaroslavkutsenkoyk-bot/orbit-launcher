@@ -170,7 +170,7 @@ fun SearchResultsList(
                         ResultRow(
                             leading = { IconCircle(Icons.Outlined.Settings) },
                             title = AnnotatedString(hit.title),
-                            subtitle = null,
+                            subtitle = hit.path,
                             onClick = { controller.perform { Actions.start(it, hit.intent) } },
                         )
                     }

@@ -17,7 +17,8 @@ data class ContactHit(
     val phone: String?,
 )
 
-data class SettingHit(val title: String, val intent: Intent)
+/** [path] is where it lives in Settings, e.g. "Network & internet › Wi‑Fi". */
+data class SettingHit(val title: String, val intent: Intent, val path: String?)
 
 enum class FileKind { IMAGE, VIDEO, AUDIO, DOCUMENT, OTHER }
 

@@ -60,8 +60,10 @@ fun ghostFor(typed: String, target: EnterTarget, webTarget: WebTarget): Ghost {
         }
         is EnterTarget.Contact ->
             rest(target.hit.name)?.let { Ghost(it, "Contact") } ?: Ghost("", "${target.hit.name} · Contact")
-        is EnterTarget.Setting ->
-            rest(target.hit.title)?.let { Ghost(it, "Settings") } ?: Ghost("", "${target.hit.title} · Settings")
+        is EnterTarget.Setting -> {
+            val where = target.hit.path?.substringAfterLast(" › ")?.let { "Settings › $it" } ?: "Settings"
+            rest(target.hit.title)?.let { Ghost(it, where) } ?: Ghost("", "${target.hit.title} · $where")
+        }
         is EnterTarget.File ->
             rest(target.hit.name)?.let { Ghost(it, "File") } ?: Ghost("", "${target.hit.name} · File")
         is EnterTarget.Calc -> Ghost(" = ${target.hit.value}", "Copy")

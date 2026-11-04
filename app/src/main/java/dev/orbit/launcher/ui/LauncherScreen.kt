@@ -51,12 +51,14 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    val folders = remember { FolderState() }
     val controller = remember(view) {
         LauncherController(context, view, app.apps, app.prefs) {
             // Reset to the home screen once the opened app is in front.
             scope.launch {
                 delay(400)
                 drawer.snapTo(0f)
+                folders.close()
             }
         }
     }
@@ -70,7 +72,10 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
                     drawer.animateTo(0f)
                 }
             },
-            onDrop = { item, from, to -> controller.drop(item, from, to) },
+            onDrop = { key, from, to ->
+                controller.drop(key, from, to)
+                if (from is DragSource.Folder) folders.close()
+            },
         )
     }
 
@@ -99,7 +104,10 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
     }
     // Home button while the drawer is open closes it.
     LaunchedEffect(homePresses) {
-        homePresses.collect { drawer.animateTo(0f) }
+        homePresses.collect {
+            folders.close()
+            drawer.animateTo(0f)
+        }
     }
     BackHandler(enabled = drawerVisible) { drawer.animateTo(0f) }
 
@@ -114,7 +122,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
         }
     }
 
-    CompositionLocalProvider(LocalController provides controller, LocalDrag provides drag) {
+    CompositionLocalProvider(LocalController provides controller, LocalDrag provides drag, LocalFolders provides folders) {
         val rootCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
         BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { rootCoords[0] = it }) {
             val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -151,13 +159,15 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
                 },
             )
 
-            // The icon following your finger while you move an app.
+            FolderOverlay(settings.themedIcons)
+
+            // The icon following your finger while you move an app or folder.
             drag.item?.let { item ->
                 val iconSize = 60.dp
                 val half = with(LocalDensity.current) { iconSize.toPx() / 2f }
-                AppIcon(
-                    item, iconSize, settings.themedIcons,
-                    Modifier
+                val savedFolders by app.prefs.folders.collectAsStateWithLifecycle()
+                val appList by app.apps.apps.collectAsStateWithLifecycle()
+                val floating = Modifier
                         .offset {
                             val p = rootCoords[0]?.takeIf { it.isAttached }?.windowToLocal(drag.position) ?: drag.position
                             IntOffset((p.x - half).roundToInt(), (p.y - half * 1.6f).roundToInt())
@@ -167,8 +177,13 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
                             scaleY = 1.12f
                             shadowElevation = 12f
                             shape = CircleShape
-                        },
-                )
+                        }
+                when (item) {
+                    is DragItem.App -> AppIcon(item.app, iconSize, settings.themedIcons, floating)
+                    is DragItem.Folder -> savedFolders[item.id]?.let { f ->
+                        FolderPreview(f, remember(appList) { appList.associateBy { it.key } }, iconSize, settings.themedIcons, floating)
+                    }
+                }
             }
         }
     }

@@ -60,4 +60,88 @@ class HomeLayoutTest {
         assertTrue(l.drop("b", DragSource.Dock(0), DropTarget.Remove, 5).layout().dock.isEmpty())
         assertEquals(Outcome.Unchanged, l.drop("a", DragSource.Home(cell(0, 0)), DropTarget.None, 5))
     }
+
+    // ------------------------------------------------------------------ folders
+
+    private val ids = generateSequence(1) { it + 1 }.map { "folder:$it" }.iterator()
+    private fun next() = ids.next()
+
+    @Test fun appOntoAppMakesFolder() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "a", cell(0, 1) to "b"), emptyList())
+        val out = start.drop("b", DragSource.Home(cell(0, 1)), DropTarget.HomeCell(cell(0, 0), merge = true), 5, ::next)
+        val l = out.layout()
+        assertEquals("folder:1", (out as Outcome.Changed).newFolder)
+        assertEquals(mapOf(cell(0, 0) to "folder:1"), l.home)
+        assertEquals(listOf("a", "b"), l.folders["folder:1"]!!.apps)
+    }
+
+    @Test fun drawerAppOntoFolderJoinsIt() {
+        val start = HomeLayout(mapOf(cell(1, 1) to "folder:x"), emptyList(), mapOf("folder:x" to Folder("Games", listOf("a", "b"))))
+        val l = start.drop("c", DragSource.Drawer, DropTarget.HomeCell(cell(1, 1), merge = true), 5, ::next).layout()
+        assertEquals(listOf("a", "b", "c"), l.folders["folder:x"]!!.apps)
+        assertEquals("Games", l.folders["folder:x"]!!.name)
+    }
+
+    @Test fun draggingOutOfTwoAppFolderLeavesAnApp() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), emptyList(), mapOf("folder:x" to Folder("F", listOf("a", "b"))))
+        val l = start.drop("b", DragSource.Folder("folder:x"), DropTarget.HomeCell(cell(2, 2)), 5, ::next).layout()
+        assertEquals(mapOf(cell(0, 0) to "a", cell(2, 2) to "b"), l.home)
+        assertTrue(l.folders.isEmpty())
+    }
+
+    @Test fun removeFromFolderKeepsOthers() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), emptyList(), mapOf("folder:x" to Folder("F", listOf("a", "b", "c"))))
+        val l = start.drop("b", DragSource.Folder("folder:x"), DropTarget.Remove, 5, ::next).layout()
+        assertEquals(listOf("a", "c"), l.folders["folder:x"]!!.apps)
+    }
+
+    @Test fun folderOntoAppSwapsInsteadOfNesting() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x", cell(0, 1) to "a"), emptyList(), mapOf("folder:x" to Folder("F", listOf("b", "c"))))
+        val l = start.drop("folder:x", DragSource.Home(cell(0, 0)), DropTarget.HomeCell(cell(0, 1), merge = true), 5, ::next).layout()
+        assertEquals(mapOf(cell(0, 0) to "a", cell(0, 1) to "folder:x"), l.home)
+    }
+
+    @Test fun movingFolderKeepsItsApps() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), listOf("d"), mapOf("folder:x" to Folder("F", listOf("b", "c"))))
+        val l = start.drop("folder:x", DragSource.Home(cell(0, 0)), DropTarget.DockSlot(1), 5, ::next).layout()
+        assertEquals(listOf("d", "folder:x"), l.dock)
+        assertEquals(listOf("b", "c"), l.folders["folder:x"]!!.apps)
+        assertTrue(l.home.isEmpty())
+    }
+
+    @Test fun removingFolderRemovesIt() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), emptyList(), mapOf("folder:x" to Folder("F", listOf("b", "c"))))
+        val l = start.drop("folder:x", DragSource.Home(cell(0, 0)), DropTarget.Remove, 5, ::next).layout()
+        assertTrue(l.home.isEmpty())
+        assertTrue(l.folders.isEmpty())
+    }
+
+    @Test fun dockMergeMakesFolder() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "a"), listOf("x", "y"))
+        val l = start.drop("a", DragSource.Home(cell(0, 0)), DropTarget.DockSlot(1, merge = true), 5, ::next).layout()
+        assertEquals(listOf("x", "folder:1"), l.dock)
+        assertEquals(listOf("y", "a"), l.folders["folder:1"]!!.apps)
+    }
+
+    @Test fun ungroupPutsAppsBackOnHome() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), emptyList(), mapOf("folder:x" to Folder("F", listOf("a", "b", "c"))))
+        val l = start.ungroup("folder:x", 5).layout()
+        assertEquals("a", l.home[cell(0, 0)])
+        assertEquals(setOf("a", "b", "c"), l.home.values.toSet())
+        assertTrue(l.folders.isEmpty())
+    }
+
+    @Test fun renameTrims() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), emptyList(), mapOf("folder:x" to Folder("F", listOf("a", "b"))))
+        assertEquals("Social", start.rename("folder:x", "  Social ").folders["folder:x"]!!.name)
+    }
+
+    @Test fun uninstalledAppsArePruned() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "folder:x", cell(0, 1) to "gone"), listOf("gone2", "d"), mapOf("folder:x" to Folder("F", listOf("a", "gone3"))))
+        val l = start.pruned(setOf("a", "d"))
+        assertEquals(mapOf(cell(0, 0) to "a"), l.home) // the folder had one app left, so it became that app
+        assertEquals(listOf("d"), l.dock)
+        assertTrue(l.folders.isEmpty())
+        assertTrue(l.containsApp("a"))
+    }
 }

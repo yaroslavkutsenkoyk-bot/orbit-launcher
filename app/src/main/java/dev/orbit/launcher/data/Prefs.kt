@@ -2,6 +2,8 @@ package dev.orbit.launcher.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,10 +48,15 @@ class Prefs(context: Context) {
     /** Home-screen grid: cell index (row * HOME_STRIDE + column) → app key. */
     val home: StateFlow<Map<Int, String>> = _home.asStateFlow()
 
+    private val _folders = MutableStateFlow(readFolders())
+    /** Folder id → name and apps. Folders sit in home cells or dock slots by id. */
+    val folders: StateFlow<Map<String, Folder>> = _folders.asStateFlow()
+
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             KEY_DOCK -> _dock.value = readDock()
             KEY_HOME -> _home.value = readHome()
+            KEY_FOLDERS -> _folders.value = readFolders()
             else -> _settings.value = read()
         }
     }
@@ -117,6 +124,33 @@ class Prefs(context: Context) {
         _home.value = cells.toMap()
     }
 
+    // ---- Folders ----
+
+    private fun readFolders(): Map<String, Folder> = runCatching {
+        val json = JSONObject(sp.getString(KEY_FOLDERS, null) ?: return emptyMap())
+        json.keys().asSequence().associateWith { id ->
+            val o = json.getJSONObject(id)
+            val apps = o.getJSONArray("apps")
+            Folder(o.optString("name"), (0 until apps.length()).map { apps.getString(it) })
+        }
+    }.getOrDefault(emptyMap())
+
+    fun setFolders(folders: Map<String, Folder>) {
+        val json = JSONObject()
+        folders.forEach { (id, f) ->
+            json.put(id, JSONObject().put("name", f.name).put("apps", JSONArray(f.apps)))
+        }
+        sp.edit().putString(KEY_FOLDERS, json.toString()).apply()
+        _folders.value = folders.toMap()
+    }
+
+    /** Saves home grid, dock and folders together. */
+    fun setLayout(layout: HomeLayout) {
+        setFolders(layout.folders)
+        setHome(layout.home)
+        setDock(layout.dock)
+    }
+
     // ---- Launch counts (used to rank apps and fill "Suggested") ----
 
     private val _launchCounts = MutableStateFlow(readCounts())
@@ -137,6 +171,7 @@ class Prefs(context: Context) {
     companion object {
         private const val KEY_DOCK = "dock"
         private const val KEY_HOME = "home_grid"
+        private const val KEY_FOLDERS = "folders"
         const val MAX_DOCK = 5
         const val HOME_ROWS = 5
         /** Cells are stored as row * 8 + column, so switching 4/5 columns doesn't scramble them. */

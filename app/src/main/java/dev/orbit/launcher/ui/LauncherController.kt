@@ -2,6 +2,7 @@ package dev.orbit.launcher.ui
 
 import android.app.ActivityOptions
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.view.View
@@ -20,6 +21,7 @@ import dev.orbit.launcher.data.AppEntry
 import dev.orbit.launcher.data.AppRepository
 import dev.orbit.launcher.data.DragSource
 import dev.orbit.launcher.data.DropTarget
+import dev.orbit.launcher.data.Folder
 import dev.orbit.launcher.data.HomeLayout
 import dev.orbit.launcher.data.Prefs
 import kotlinx.coroutines.CoroutineScope
@@ -60,47 +62,87 @@ class LauncherController(
     fun isInDock(app: AppEntry) = app.key in currentDock()
 
     fun toggleDock(app: AppEntry) {
-        val dock = currentDock().toMutableList()
-        when {
-            app.key in dock -> dock.remove(app.key)
-            dock.size >= Prefs.MAX_DOCK -> {
-                Toast.makeText(context, "The dock holds ${Prefs.MAX_DOCK} apps", Toast.LENGTH_SHORT).show()
-                return
-            }
-            else -> dock.add(app.key)
-        }
-        prefs.setDock(dock)
+        val l = layout()
+        val to = if (app.key in l.dock) DropTarget.Remove else DropTarget.DockSlot(l.dock.size)
+        apply(l.drop(app.key, DragSource.Drawer, to, columns()))
     }
 
-    // ---------------------------------------------------------------- home grid
+    // ---------------------------------------------------------------- home grid & folders
 
-    private fun layout() = HomeLayout(prefs.home.value, currentDock())
+    private fun columns() = prefs.settings.value.columns
+
+    fun layout() = layoutOf(prefs.home.value, prefs.dock.value, prefs.folders.value, repo.apps.value)
+
+    /** The saved layout minus uninstalled apps. Until the app list has loaded, shown as saved. */
+    fun layoutOf(home: Map<Int, String>, dock: List<String>?, folders: Map<String, Folder>, apps: List<AppEntry>): HomeLayout {
+        val raw = HomeLayout(home, dock ?: repo.defaultDock(), folders)
+        return if (apps.isEmpty()) raw else raw.pruned(apps.mapTo(HashSet()) { it.key })
+    }
 
     private fun apply(outcome: HomeLayout.Outcome) {
         when (outcome) {
             is HomeLayout.Outcome.Changed -> {
-                prefs.setHome(outcome.layout.home)
-                prefs.setDock(outcome.layout.dock)
+                var layout = outcome.layout
+                outcome.newFolder?.let { id ->
+                    val apps = layout.folders[id]?.apps.orEmpty()
+                    layout = layout.rename(id, suggestFolderName(apps))
+                }
+                prefs.setLayout(layout)
             }
             is HomeLayout.Outcome.Refused -> Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
             HomeLayout.Outcome.Unchanged -> Unit
         }
     }
 
-    fun drop(app: AppEntry, from: DragSource, to: DropTarget) =
-        apply(layout().drop(app.key, from, to, prefs.settings.value.columns))
+    /** [key] is an app key or a folder id. */
+    fun drop(key: String, from: DragSource, to: DropTarget) = apply(layout().drop(key, from, to, columns()))
 
-    fun isOnHome(app: AppEntry) = app.key in prefs.home.value.values
+    fun isOnHome(app: AppEntry) = layout().containsApp(app.key) && app.key !in currentDock()
 
     fun addToHome(app: AppEntry) {
         val l = layout()
-        val cell = l.firstFree(prefs.settings.value.columns)
+        val cell = l.firstFree(columns())
             ?: return apply(HomeLayout.Outcome.Refused("No room on the home screen"))
-        apply(l.drop(app.key, DragSource.Drawer, DropTarget.HomeCell(cell), prefs.settings.value.columns))
+        apply(l.drop(app.key, DragSource.Drawer, DropTarget.HomeCell(cell), columns()))
     }
 
-    fun removeFromHome(app: AppEntry) =
-        apply(layout().drop(app.key, DragSource.Drawer, DropTarget.Remove, prefs.settings.value.columns))
+    fun removeFromHome(app: AppEntry) = apply(layout().drop(app.key, DragSource.Drawer, DropTarget.Remove, columns()))
+
+    fun removeFromFolder(app: AppEntry, folderId: String) {
+        // Out of the folder, onto the home screen next to it (Pixel does the same).
+        val l = layout()
+        val near = l.home.entries.firstOrNull { it.value == folderId }?.key ?: 0
+        val free = HomeLayout.nearestFree(l.home, near, columns())
+        val to = if (free != null) DropTarget.HomeCell(free) else DropTarget.Remove
+        apply(l.drop(app.key, DragSource.Folder(folderId), to, columns()))
+    }
+
+    fun renameFolder(folderId: String, name: String) {
+        val l = layout()
+        if (l.folders[folderId]?.name == name.trim()) return
+        prefs.setFolders(l.rename(folderId, name).folders)
+    }
+
+    fun ungroupFolder(folderId: String) = apply(layout().ungroup(folderId, columns()))
+
+    fun removeFolder(folderId: String) = apply(layout().drop(folderId, DragSource.Drawer, DropTarget.Remove, columns()))
+
+    /**
+     * Like Pixel: if the apps share a Play Store category ("Games", "Social"…) use that,
+     * otherwise just "Folder". Rename it any time by tapping the name in the open folder.
+     */
+    private fun suggestFolderName(appKeys: List<String>): String {
+        val pm = context.packageManager
+        val categories = appKeys.mapNotNull { key ->
+            val pkg = repo.find(key)?.packageName ?: return@mapNotNull null
+            runCatching { pm.getApplicationInfo(pkg, 0).category }.getOrNull()
+        }
+        val shared = categories.distinct().singleOrNull()
+        if (shared != null && shared != ApplicationInfo.CATEGORY_UNDEFINED && categories.size == appKeys.size) {
+            ApplicationInfo.getCategoryTitle(context, shared)?.toString()?.let { return it }
+        }
+        return "Folder"
+    }
 }
 
 val LocalController = staticCompositionLocalOf<LauncherController> { error("No LauncherController") }

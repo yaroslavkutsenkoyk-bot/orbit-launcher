@@ -44,6 +44,13 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.orbit.launcher.Actions
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import dev.orbit.launcher.data.AppEntry
+import dev.orbit.launcher.data.HomeLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
@@ -163,15 +170,24 @@ private fun AtAGlance(modifier: Modifier = Modifier) {
     )
 }
 
+/** Home grid + dock + folders, minus uninstalled apps. */
+@Composable
+private fun rememberLayout(): Pair<HomeLayout, Map<String, AppEntry>> {
+    val controller = LocalController.current
+    val apps by controller.repo.apps.collectAsState()
+    val home by controller.prefs.home.collectAsState()
+    val dock by controller.prefs.dock.collectAsState()
+    val folders by controller.prefs.folders.collectAsState()
+    val byKey = remember(apps) { apps.associateBy { it.key } }
+    val layout = remember(home, dock, folders, apps) { controller.layoutOf(home, dock, folders, apps) }
+    return layout to byKey
+}
+
 @Composable
 private fun Dock(settings: LauncherSettings) {
-    val controller = LocalController.current
     val drag = LocalDrag.current
-    val apps by controller.repo.apps.collectAsState()
-    val pinned by controller.prefs.dock.collectAsState()
-    val dock = remember(apps, pinned) {
-        (pinned ?: controller.repo.defaultDock()).mapNotNull { key -> apps.firstOrNull { it.key == key } }
-    }
+    val (layout, byKey) = rememberLayout()
+    val dock = layout.dock
     SideEffect { drag.dockCount = dock.size }
     val hover = if (drag.active) drag.targetAt(drag.position) else null
     Row(
@@ -181,32 +197,45 @@ private fun Dock(settings: LauncherSettings) {
             .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(
-                if (hover is DropTarget.DockSlot) Color.White.copy(alpha = 0.18f) else Color.Transparent
+                if (hover is DropTarget.DockSlot && !hover.merge) Color.White.copy(alpha = 0.18f) else Color.Transparent
             )
             .onGloballyPositioned { drag.dockBounds = it.boundsInWindow() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        dock.forEachIndexed { index, app ->
-            AppGridItem(
-                app = app,
-                themed = settings.themedIcons,
-                iconSize = 56.dp,
-                showLabel = false,
-                source = DragSource.Dock(index),
-                modifier = Modifier.weight(1f),
-            )
+        dock.forEachIndexed { index, key ->
+            val mergeHere = hover is DropTarget.DockSlot && hover.merge && hover.index == index
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                key(key) {
+                    if (HomeLayout.isFolder(key)) {
+                        layout.folders[key]?.let { folder ->
+                            FolderIcon(
+                                id = key, folder = folder, apps = byKey, themed = settings.themedIcons,
+                                source = DragSource.Dock(index), iconSize = 56.dp, showLabel = false, hovered = mergeHere,
+                            )
+                        }
+                    } else {
+                        byKey[key]?.let { app ->
+                            MergeRing(visible = mergeHere, size = 64.dp)
+                            AppGridItem(
+                                app = app,
+                                themed = settings.themedIcons,
+                                iconSize = 56.dp,
+                                showLabel = false,
+                                source = DragSource.Dock(index),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-/** The app grid on the home screen. Long-press an icon and drag to move it. */
+/** The app grid on the home screen. Long-press an icon and drag to move it; drop it on another app for a folder. */
 @Composable
 private fun HomeGrid(settings: LauncherSettings, modifier: Modifier = Modifier) {
-    val controller = LocalController.current
     val drag = LocalDrag.current
-    val apps by controller.repo.apps.collectAsState()
-    val home by controller.prefs.home.collectAsState()
-    val byKey = remember(apps) { apps.associateBy { it.key } }
+    val (layout, byKey) = rememberLayout()
     val columns = settings.columns
     SideEffect { drag.homeColumns = columns }
     val hover = if (drag.active) drag.targetAt(drag.position) else null
@@ -221,28 +250,60 @@ private fun HomeGrid(settings: LauncherSettings, modifier: Modifier = Modifier) 
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 for (col in 0 until columns) {
                     val cell = row * Prefs.HOME_STRIDE + col
+                    val hoverCell = hover as? DropTarget.HomeCell
+                    val here = hoverCell?.cell == cell
+                    val itemKey = layout.home[cell]
+                    val mergeHere = here && hoverCell.merge && itemKey != null
                     Box(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .padding(2.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(if (hover == DropTarget.HomeCell(cell)) highlight else Color.Transparent),
+                            .background(if (here && !mergeHere) highlight else Color.Transparent),
                         contentAlignment = Alignment.Center,
                     ) {
-                        home[cell]?.let(byKey::get)?.let { app ->
-                            AppGridItem(
-                                app = app,
-                                themed = settings.themedIcons,
-                                onWallpaper = true,
-                                source = DragSource.Home(cell),
-                            )
+                        if (itemKey != null) key(itemKey) {
+                            if (HomeLayout.isFolder(itemKey)) {
+                                layout.folders[itemKey]?.let { folder ->
+                                    FolderIcon(
+                                        id = itemKey, folder = folder, apps = byKey, themed = settings.themedIcons,
+                                        source = DragSource.Home(cell), hovered = mergeHere,
+                                    )
+                                }
+                            } else {
+                                byKey[itemKey]?.let { app ->
+                                    Box(contentAlignment = Alignment.TopCenter) {
+                                        MergeRing(visible = mergeHere, size = 64.dp, Modifier.padding(top = 2.dp))
+                                        AppGridItem(
+                                            app = app,
+                                            themed = settings.themedIcons,
+                                            onWallpaper = true,
+                                            source = DragSource.Home(cell),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** The circle that appears behind an app while you hold another app over it: "drop to make a folder". */
+@Composable
+private fun MergeRing(visible: Boolean, size: Dp, modifier: Modifier = Modifier) {
+    val scale by animateFloatAsState(if (visible) 1f else 0.6f, label = "merge-ring")
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, label = "merge-ring-alpha")
+    Box(
+        modifier
+            .size(size)
+            .graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)),
+    )
 }
 
 /** Appears at the top while you drag an app from the home screen or dock. */

@@ -115,7 +115,7 @@ fun AppGridItem(
                     },
                     onDragStart = { local ->
                         lifted = false
-                        drag.start(token, app, latestSource, window(local))
+                        drag.start(token, DragItem.App(app), latestSource, window(local))
                     },
                     onDrag = { local -> if (drag.isOwnedBy(token)) drag.position = window(local) },
                     onDragEnd = { drag.finish(token) },
@@ -182,7 +182,16 @@ private fun AppMenu(app: AppEntry, expanded: Boolean, onDismiss: () -> Unit, bou
             },
         )
         val onHome = remember(expanded) { controller.isOnHome(app) }
-        if (source is DragSource.Home || (source is DragSource.Drawer && onHome)) {
+        if (source is DragSource.Folder) {
+            DropdownMenuItem(
+                text = { Text("Remove from folder") },
+                leadingIcon = { Icon(Icons.Outlined.Close, null) },
+                onClick = {
+                    onDismiss()
+                    controller.removeFromFolder(app, source.id)
+                },
+            )
+        } else if (source is DragSource.Home || (source is DragSource.Drawer && onHome)) {
             DropdownMenuItem(
                 text = { Text("Remove from home screen") },
                 leadingIcon = { Icon(Icons.Outlined.Close, null) },

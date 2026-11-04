@@ -29,6 +29,11 @@ data class LauncherSettings(
     val themedIcons: Boolean = false,
     val columns: Int = 5,
     val showDate: Boolean = true,
+    // Bottom rows
+    /** Bottom row: the apps you use most, changing over time. */
+    val frequentRow: Boolean = true,
+    /** Your pinned apps and folders, shown above the frequent row. */
+    val fixedRow: Boolean = true,
 )
 
 class Prefs(context: Context) {
@@ -79,6 +84,8 @@ class Prefs(context: Context) {
         themedIcons = sp.getBoolean("themed_icons", false),
         columns = sp.getInt("columns", 5),
         showDate = sp.getBoolean("show_date", true),
+        frequentRow = sp.getBoolean("frequent_row", true),
+        fixedRow = sp.getBoolean("fixed_row", true),
     )
 
     fun update(block: (LauncherSettings) -> LauncherSettings) {
@@ -97,6 +104,8 @@ class Prefs(context: Context) {
             .putBoolean("themed_icons", s.themedIcons)
             .putInt("columns", s.columns)
             .putBoolean("show_date", s.showDate)
+            .putBoolean("frequent_row", s.frequentRow)
+            .putBoolean("fixed_row", s.fixedRow)
             .apply()
         _settings.value = s
     }

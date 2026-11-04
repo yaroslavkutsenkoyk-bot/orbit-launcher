@@ -20,6 +20,10 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Optional: count apps opened from anywhere for the frequent-apps row (granted in Settings) -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Swipe down on the home screen opens the notification shade -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
 

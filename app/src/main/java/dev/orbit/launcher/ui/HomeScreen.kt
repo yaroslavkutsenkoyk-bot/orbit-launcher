@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.orbit.launcher.Actions
+import dev.orbit.launcher.launcherApp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.key
@@ -119,7 +121,8 @@ fun HomeScreen(
                 Spacer(Modifier.height(24.dp))
             }
             HomeGrid(settings, Modifier.weight(1f).fillMaxWidth())
-            Dock(settings)
+            if (settings.fixedRow) Dock(settings) else DockGone()
+            if (settings.frequentRow) FrequentRow(settings)
             Spacer(Modifier.height(8.dp))
             SearchPill(onOpenSearch)
         }
@@ -228,6 +231,63 @@ private fun Dock(settings: LauncherSettings) {
                 }
             }
         }
+    }
+}
+
+/** With the fixed row turned off there's nothing to drop onto at the bottom. */
+@Composable
+private fun DockGone() {
+    val drag = LocalDrag.current
+    SideEffect {
+        drag.dockBounds = null
+        drag.dockCount = 0
+    }
+}
+
+/**
+ * The bottom row: your most-used apps, recomputed each time you come back to the home screen
+ * (never while you're looking at it). Apps already in the fixed row aren't repeated here.
+ */
+@Composable
+private fun FrequentRow(settings: LauncherSettings) {
+    val frequent = LocalContext.current.launcherApp.frequent
+    val (layout, byKey) = rememberLayout()
+    val fixed = remember(layout, settings.fixedRow) {
+        if (!settings.fixedRow) emptySet()
+        else layout.dock.flatMapTo(HashSet()) { k -> layout.folders[k]?.apps ?: listOf(k) }
+    }
+    val row by frequent.row.collectAsState()
+    val appsLoaded = byKey.isNotEmpty()
+
+    // Back on the home screen (after using an app): pick again.
+    LifecycleResumeEffect(fixed, appsLoaded) {
+        frequent.refresh(fixed, Prefs.MAX_DOCK)
+        onPauseOrDispose { }
+    }
+
+    val shown = row.mapNotNull(byKey::get).filter { it.key !in fixed }
+    if (shown.isEmpty()) return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .heightIn(min = 72.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        shown.forEach { app ->
+            key(app.key) {
+                // Behaves like the app drawer: tap opens, drag to put it on the home screen or fixed row.
+                AppGridItem(
+                    app = app,
+                    themed = settings.themedIcons,
+                    iconSize = 56.dp,
+                    showLabel = false,
+                    source = DragSource.Drawer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        repeat(Prefs.MAX_DOCK - shown.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 

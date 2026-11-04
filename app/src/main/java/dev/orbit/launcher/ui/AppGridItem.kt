@@ -211,14 +211,16 @@ private fun AppMenu(app: AppEntry, expanded: Boolean, onDismiss: () -> Unit, bou
             )
         }
         val inDock = remember(expanded) { controller.isInDock(app) }
-        DropdownMenuItem(
-            text = { Text(if (inDock) "Remove from dock" else "Add to dock") },
-            leadingIcon = { Icon(Icons.Outlined.PushPin, null) },
-            onClick = {
-                onDismiss()
-                controller.toggleDock(app)
-            },
-        )
+        if (controller.prefs.settings.value.fixedRow) {
+            DropdownMenuItem(
+                text = { Text(if (inDock) "Remove from fixed row" else "Add to fixed row") },
+                leadingIcon = { Icon(Icons.Outlined.PushPin, null) },
+                onClick = {
+                    onDismiss()
+                    controller.toggleDock(app)
+                },
+            )
+        }
         if (!app.isSystem && !app.isWork) {
             DropdownMenuItem(
                 text = { Text("Uninstall") },

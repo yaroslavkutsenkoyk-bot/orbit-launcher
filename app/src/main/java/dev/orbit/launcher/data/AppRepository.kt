@@ -66,6 +66,9 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
     private val _shortcutsVersion = MutableStateFlow(0)
     val shortcutsVersion: StateFlow<Int> = _shortcutsVersion.asStateFlow()
 
+    /** Called after an app is opened from Orbit (feeds the frequent-apps row). */
+    var onLaunch: ((String) -> Unit)? = null
+
     @Volatile private var infos: Map<String, LauncherActivityInfo> = emptyMap()
     private var reloadJob: Job? = null
     private val iconCache = LruCache<String, IconImage>(500)
@@ -184,6 +187,7 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
         try {
             launcherApps.startMainActivity(entry.component, entry.user, bounds, options)
             prefs.recordLaunch(entry.key)
+            onLaunch?.invoke(entry.key)
         } catch (e: Exception) {
             Toast.makeText(context, "Couldn't open ${entry.label}", Toast.LENGTH_SHORT).show()
         }

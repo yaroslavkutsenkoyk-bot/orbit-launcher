@@ -153,7 +153,7 @@ data class HomeLayout(
                             dock[target] = key
                             home[homeOrigin] = displaced
                         } else {
-                            return Outcome.Refused("The dock holds $MAX_DOCK apps")
+                            return Outcome.Refused("The fixed row holds $MAX_DOCK apps")
                         }
                     }
                 }

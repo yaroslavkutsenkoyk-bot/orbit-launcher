@@ -77,6 +77,7 @@ private fun SettingsScreen() {
     val hasContacts = remember(resumes) { contacts.hasPermission() }
     val hasMedia = remember(resumes) { files.hasMediaPermission() }
     val hasAllFiles = remember(resumes) { files.hasAllFilesAccess() }
+    val hasUsageAccess = remember(resumes) { app.frequent.hasUsageAccess() }
 
     val homeRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { resumes++ }
     val contactsPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -118,6 +119,31 @@ private fun SettingsScreen() {
                     prefs.update { it.copy(showDate = v) }
                 }
             }
+            item { Header("Bottom rows") }
+            item {
+                SwitchRow(
+                    "Frequent apps",
+                    "The bottom row shows the apps you use most. It changes as your habits do, and with the time of day",
+                    s.frequentRow,
+                ) { v -> prefs.update { it.copy(frequentRow = v) } }
+            }
+            item {
+                SwitchRow(
+                    "Fixed row",
+                    if (s.frequentRow) "Your own apps and folders that never change, above the frequent apps"
+                    else "Your own apps and folders that never change",
+                    s.fixedRow,
+                ) { v -> prefs.update { it.copy(fixedRow = v) } }
+            }
+            if (s.frequentRow && !hasUsageAccess) {
+                item {
+                    ClickRow(
+                        "Count apps opened from anywhere",
+                        "Without Usage access, only apps opened from Orbit count. Grant it so apps opened from notifications and Recents count too",
+                    ) { Actions.start(context, app.frequent.usageAccessIntent()) }
+                }
+            }
+            item { Header("Gestures & look") }
             item {
                 SwitchRow("Swipe down for notifications", null, s.swipeDownNotifications) { v ->
                     prefs.update { it.copy(swipeDownNotifications = v) }

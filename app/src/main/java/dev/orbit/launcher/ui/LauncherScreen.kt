@@ -58,7 +58,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
             scope.launch {
                 delay(400)
                 drawer.snapTo(0f)
-                folders.close()
+                folders.close(animate = false)
             }
         }
     }
@@ -74,7 +74,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
             },
             onDrop = { key, from, to ->
                 controller.drop(key, from, to)
-                if (from is DragSource.Folder) folders.close()
+                if (from is DragSource.Folder) folders.close(animate = false)
             },
         )
     }

@@ -1,12 +1,16 @@
 package dev.orbit.launcher.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -84,22 +88,46 @@ import dev.orbit.launcher.data.AppEntry
 import dev.orbit.launcher.data.DragSource
 import dev.orbit.launcher.data.Folder
 
-/** Which folder is open, and whether its name should be focused for renaming. */
+/**
+ * Which folder is open, and how far its open animation has got (0 = the folder icon, 1 = fully open).
+ * Folder icons report where they are on screen, so the open folder can grow out of its icon and
+ * shrink back into it.
+ */
 @Stable
 class FolderState {
+    /** The folder shown, including while it's closing. */
     var openId by mutableStateOf<String?>(null)
+        private set
+    /** True while opening/open, false while closing. */
+    var isOpen by mutableStateOf(false)
         private set
     var renaming by mutableStateOf(false)
         private set
+    /** Bumped to skip the close animation (e.g. after launching an app from the folder). */
+    var snapClose by mutableStateOf(0)
+        private set
+
+    val progress = Animatable(0f)
+
+    /** Where each folder icon is, in window coordinates. */
+    val iconBounds = HashMap<String, Rect>()
 
     fun open(id: String, rename: Boolean = false) {
         openId = id
+        isOpen = true
         renaming = rename
     }
 
-    fun close() {
-        openId = null
+    fun close(animate: Boolean = true) {
+        if (openId == null) return
+        isOpen = false
         renaming = false
+        if (!animate) snapClose++
+    }
+
+    /** Called by the overlay when the close animation has finished. */
+    internal fun closed() {
+        openId = null
     }
 }
 
@@ -155,7 +183,10 @@ fun FolderIcon(
     val scale by animateFloatAsState(if (lifted || hovered) 1.12f else 1f, label = "folder-scale")
 
     DisposableEffect(Unit) { onDispose { drag.cancel(token) } }
+    val draggingOutOfIt = drag.active && (drag.source as? DragSource.Folder)?.id == id
     val hidden = drag.isOwnedBy(token) && drag.active
+    // While open, the circle is hidden (the open folder *is* the circle, grown); the name stays.
+    val previewHidden = folders.openId == id && !draggingOutOfIt
     fun window(local: Offset): Offset = coords[0]?.takeIf { it.isAttached }?.localToWindow(local) ?: local
 
     Box(modifier.alpha(if (hidden) 0f else 1f)) {
@@ -190,7 +221,12 @@ fun FolderIcon(
                 .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            FolderPreview(folder, apps, iconSize, themed, Modifier.graphicsLayer { scaleX = scale; scaleY = scale })
+            FolderPreview(
+                folder, apps, iconSize, themed,
+                Modifier
+                    .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (previewHidden) 0f else 1f }
+                    .onGloballyPositioned { folders.iconBounds[id] = it.boundsInWindow() },
+            )
             if (showLabel) {
                 Text(
                     text = folder.name,
@@ -225,7 +261,12 @@ fun FolderIcon(
     }
 }
 
-/** The open folder: its name (tap to rename) and its apps. Drag an app out to take it out. */
+/**
+ * The open folder: its name (tap to rename) and its apps. Drag an app out to take it out.
+ *
+ * Opening, the folder's circle grows into the panel from wherever the icon is (and the apps fade
+ * in as it lands); closing, it shrinks back into the icon.
+ */
 @Composable
 fun FolderOverlay(themed: Boolean) {
     val state = LocalFolders.current
@@ -235,73 +276,133 @@ fun FolderOverlay(themed: Boolean) {
     val folders by controller.prefs.folders.collectAsState()
     val appList by controller.repo.apps.collectAsState()
     val apps = remember(appList) { appList.associateBy { it.key } }
-    // Keep showing the last folder while the close animation plays.
-    val last = remember { arrayOfNulls<Pair<String, Folder>>(1) }
-    val current = id?.let { folders[it] }?.let { id to it }
-    if (current != null) last[0] = current
-    LaunchedEffect(id, current) { if (id != null && current == null) state.close() }
+    val folder = id?.let { folders[it] }
 
-    BackHandler(enabled = id != null) { state.close() }
+    // Folder deleted while open (e.g. its last apps uninstalled).
+    LaunchedEffect(id, folder) { if (id != null && folder == null) state.close(animate = false) }
+
+    LaunchedEffect(id, state.isOpen) {
+        if (id == null) return@LaunchedEffect
+        if (state.isOpen) {
+            state.progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
+        } else {
+            state.progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium))
+            state.closed()
+        }
+    }
+    LaunchedEffect(state.snapClose) {
+        if (state.snapClose > 0) {
+            state.progress.snapTo(0f)
+            state.closed()
+        }
+    }
+
+    BackHandler(enabled = id != null && state.isOpen) { state.close() }
+    if (id == null || folder == null) return
 
     // While an app is dragged out, the folder fades away but stays alive so the drag keeps going.
     val draggingOut = drag.active && drag.source is DragSource.Folder
+    val panelColor = MaterialTheme.colorScheme.surfaceContainer
+    val density = LocalDensity.current
+    val panelRadius = with(density) { 32.dp.toPx() }
+    val overlayCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var panel by remember { mutableStateOf<Rect?>(null) }
 
-    AnimatedVisibility(
-        visible = current != null,
-        enter = fadeIn() + scaleIn(initialScale = 0.96f),
-        exit = fadeOut() + scaleOut(targetScale = 0.96f),
-        modifier = Modifier.alpha(if (draggingOut) 0f else 1f),
+    /** The folder icon's rect, in this overlay's coordinates. */
+    fun origin(): Rect? {
+        val window = state.iconBounds[id] ?: return null
+        val c = overlayCoords[0]?.takeIf { it.isAttached } ?: return window
+        val tl = c.windowToLocal(window.topLeft)
+        return Rect(tl, window.size)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .alpha(if (draggingOut) 0f else 1f)
+            .onGloballyPositioned { overlayCoords[0] = it }
+            .drawBehind {
+                val p = state.progress.value
+                // Dim the home screen.
+                drawRect(Color.Black.copy(alpha = 0.35f * p.coerceIn(0f, 1f)))
+                // The folder's background, morphing from the icon's circle to the panel.
+                val to = panel ?: return@drawBehind
+                val from = origin() ?: Rect(to.center, 0f)
+                val r = lerp(from, to, p)
+                val radius = lerp(from.minDimension / 2f, panelRadius, p.coerceIn(0f, 1f))
+                    .coerceAtMost(r.minDimension / 2f)
+                drawRoundRect(
+                    color = panelColor,
+                    topLeft = r.topLeft,
+                    size = r.size,
+                    cornerRadius = CornerRadius(radius),
+                )
+            }
+            .clickable(interactionSource = null, indication = null, enabled = state.isOpen) { state.close() }
+            .imePadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Column(
             Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
-                .clickable(interactionSource = null, indication = null) { state.close() }
-                .imePadding(),
-            contentAlignment = Alignment.Center,
-        ) {
-            val (folderId, folder) = last[0] ?: return@Box
-                Surface(
-                    shape = RoundedCornerShape(32.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier
-                        .padding(horizontal = 24.dp)
-                        .widthIn(max = 420.dp)
-                        .fillMaxWidth()
-                        // Taps inside the folder don't close it.
-                        .clickable(interactionSource = null, indication = null) { },
-                ) {
-                    Column(Modifier.padding(vertical = 20.dp, horizontal = 12.dp)) {
-                        FolderName(folderId, folder.name, focusOnOpen = state.renaming)
-                        val members = folder.apps.mapNotNull(apps::get)
-                        val columns = 4
-                        Column(
-                            Modifier
-                                .padding(top = 12.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            members.chunked(columns).forEach { row ->
-                                Row(Modifier.fillMaxWidth()) {
-                                    row.forEach { app ->
-                                        androidx.compose.runtime.key(app.key) {
-                                            AppGridItem(
-                                                app = app,
-                                                themed = themed,
-                                                source = DragSource.Folder(folderId),
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                                }
-                            }
-                        }
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .onGloballyPositioned { c ->
+                    val o = overlayCoords[0]?.takeIf { it.isAttached }
+                    panel = o?.localBoundingBoxOf(c, clipBounds = false) ?: c.boundsInParent()
+                }
+                // Taps inside the folder don't close it.
+                .clickable(interactionSource = null, indication = null) { }
+                .graphicsLayer {
+                    // Contents ride along with the growing background and fade in as it lands.
+                    val p = state.progress.value
+                    val to = panel
+                    val from = origin()
+                    alpha = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    if (to != null && from != null) {
+                        val k = (1f - p).coerceIn(0f, 1f)
+                        translationX = (from.center.x - to.center.x) * k
+                        translationY = (from.center.y - to.center.y) * k
+                        val sc = lerp(from.width / to.width, 1f, p.coerceIn(0f, 1f)).coerceIn(0.2f, 1.1f)
+                        scaleX = sc
+                        scaleY = sc
                     }
                 }
+                .padding(vertical = 20.dp, horizontal = 12.dp),
+        ) {
+            FolderName(id, folder.name, focusOnOpen = state.renaming)
+            val members = folder.apps.mapNotNull(apps::get)
+            val columns = 4
+            Column(
+                Modifier
+                    .padding(top = 12.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                members.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { app ->
+                            androidx.compose.runtime.key(app.key) {
+                                AppGridItem(
+                                    app = app,
+                                    themed = themed,
+                                    source = DragSource.Folder(id),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
         }
     }
 }
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+private fun lerp(a: Rect, b: Rect, t: Float) = Rect(
+    lerp(a.left, b.left, t), lerp(a.top, b.top, t), lerp(a.right, b.right, t), lerp(a.bottom, b.bottom, t),
+)
 
 /** The folder's name. Tap it to rename; saved as you type. */
 @Composable

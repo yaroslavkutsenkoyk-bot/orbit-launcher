@@ -41,7 +41,11 @@ class LauncherController(
         ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
     }
 
+    /** Called with every app opened from Orbit (search uses it to learn what you pick). */
+    var onAppOpened: ((AppEntry) -> Unit)? = null
+
     fun launchApp(app: AppEntry, bounds: Rect?) {
+        onAppOpened?.invoke(app)
         repo.launch(app, bounds, options(bounds))
         onLaunched()
     }

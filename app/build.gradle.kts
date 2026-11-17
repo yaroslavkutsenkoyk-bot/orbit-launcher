@@ -12,8 +12,8 @@ android {
         applicationId = "dev.orbit.launcher"
         minSdk = 31          // Android 12+: Material You colours, modern LauncherApps APIs
         targetSdk = 36       // runs fine on Android 17
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
 
     // One fixed key, so every build (GitHub or Android Studio) installs over the previous one

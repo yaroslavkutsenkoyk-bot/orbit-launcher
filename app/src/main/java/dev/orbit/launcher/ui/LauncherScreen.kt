@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -62,6 +63,9 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
             }
         }
     }
+
+    // Opening an app while a search is typed teaches search to put that app first next time.
+    SideEffect { controller.onAppOpened = vm::recordPick }
 
     val drag = remember(controller) {
         AppDragState(

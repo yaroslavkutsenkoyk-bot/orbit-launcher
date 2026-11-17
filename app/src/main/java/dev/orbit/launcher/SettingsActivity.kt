@@ -181,6 +181,15 @@ private fun SettingsScreen() {
                 ) { v -> prefs.update { it.copy(webTarget = v) } }
             }
 
+            item {
+                ClickRow(
+                    "Forget which apps you picked",
+                    "Search puts apps you opened after typing something first next time. This resets that",
+                ) {
+                    app.searchHistory.clear()
+                    android.widget.Toast.makeText(context, "Search history cleared", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
             item { Header("Search sources") }
             item {
                 SwitchRow("App shortcuts", if (isDefaultHome) null else "Works once Orbit is your home app", s.searchShortcuts) { v ->

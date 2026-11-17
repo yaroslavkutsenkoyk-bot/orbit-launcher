@@ -32,6 +32,14 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     val files = FileSearch(app)
     private val settingsSearch = SettingsSearch(app)
     private val web = WebSuggestions()
+    private val history = launcher.searchHistory
+
+    /** An app was opened while a search was typed: remember it for next time. */
+    fun recordPick(app: AppEntry) {
+        val q = _query.value.trim()
+        if (q.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) { history.record(q, app.key) }
+    }
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -93,11 +101,22 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         val q = input.query
         val s = input.settings
 
-        // Apps: best match first, ties broken by how often you open them.
-        val scored = input.apps.mapNotNull { app ->
-            val score = Matcher.score(q, app.label)
-            if (score > 0) Triple(app, score, input.counts[app.key] ?: 0) else null
-        }.sortedWith(compareByDescending<Triple<AppEntry, Int, Int>> { it.second }.thenByDescending { it.third })
+        // Apps: ones you opened after typing this before come first, then best match,
+        // then how often you open them.
+        val learned = history.weights(q)
+        val scored = SearchHistory.rank(
+            matches = input.apps.mapNotNull { app ->
+                val score = Matcher.score(q, app.label)
+                if (score > 0) app to score else null
+            },
+            key = { it.first.key },
+            score = { it.second },
+            launches = { input.counts[it.first.key] ?: 0 },
+            learned = learned,
+        ).map { (app, score) ->
+            // A learned pick counts as a perfect match: it wins Enter and shows its shortcuts.
+            app to if ((learned[app.key] ?: 0.0) >= SearchHistory.MIN_WEIGHT) 1000 else score
+        }
         val apps = scored.take(s.columns * 2).map { it.first }
 
         val calc = if (s.calculator) {

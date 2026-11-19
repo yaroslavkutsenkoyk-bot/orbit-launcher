@@ -622,7 +622,7 @@ private fun LazyListScope.backupPage(env: SettingsEnv) {
     item {
         ClickRow("Restore from a backup", "Replaces your current settings and home screen with the backup's", env.importBackup)
     }
-    item { Note("Moving from Orbit 1.x? Open the old Orbit's settings, save a backup there, then restore it here.") }
+    item { Note("Coming from Orbit 1.x? It was a separate app and can't hand over its home screen. Keep it installed while you set this one up so you can copy your layout, then uninstall it. From now on, a backup here carries everything over.") }
     item {
         var confirm by remember { mutableStateOf(false) }
         ClickRow("Reset all settings", "Back to how Orbit started. Your home screen, folders and fixed row stay") { confirm = true }

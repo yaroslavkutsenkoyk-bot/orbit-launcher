@@ -34,6 +34,10 @@ fun Modifier.appIconGestures(
 ): Modifier = pointerInput(key) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = true)
+        // Claim the press, so the home screen behind the icon doesn't also treat it as a tap or
+        // long press on empty space (which opened its menu on top of the app's). Swipes and list
+        // scrolling still work: they look at movement, not at who claimed the press.
+        down.consume()
         val press = PressInteraction.Press(down.position)
         interactionSource?.tryEmit(press)
 

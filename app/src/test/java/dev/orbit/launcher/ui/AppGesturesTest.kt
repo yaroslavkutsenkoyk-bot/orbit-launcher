@@ -1,5 +1,6 @@
 package dev.orbit.launcher.ui
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -121,5 +122,33 @@ class AppGesturesTest {
         }
         rule.waitForIdle()
         assertEquals(0, log.taps + log.longPresses + log.menus + log.dragStarts)
+    }
+
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @Test fun longPressOnIconDoesNotAlsoLongPressTheHomeScreen() {
+        val log = Log()
+        var homeLongPresses = 0
+        var homeTaps = 0
+        rule.setContent {
+            Box(
+                Modifier
+                    .size(400.dp)
+                    .testTag("home")
+                    .combinedClickable(onClick = { homeTaps++ }, onLongClick = { homeLongPresses++ }),
+            ) {
+                Box(Modifier.size(100.dp).testTag("icon").gestures(log))
+            }
+        }
+        rule.onNodeWithTag("icon", useUnmergedTree = true).performTouchInput { longClick() }
+        rule.onNodeWithTag("icon", useUnmergedTree = true).performTouchInput { click() }
+        rule.waitForIdle()
+        assertEquals("app menu shown", 1, log.menus)
+        assertEquals("app opened", 1, log.taps)
+        assertEquals("home menu must not open too", 0, homeLongPresses)
+        assertEquals(0, homeTaps)
+        // Empty space still works.
+        rule.onNodeWithTag("home").performTouchInput { longClick(Offset(300f, 300f)) }
+        rule.waitForIdle()
+        assertEquals(1, homeLongPresses)
     }
 }

@@ -41,6 +41,7 @@ class AppDragState(
     // Drop zones, updated by the composables that draw them.
     var homeBounds: Rect? = null
     var homeColumns: Int = 5
+    var homeRows: Int = Prefs.HOME_ROWS
     var dockBounds: Rect? = null
     var dockCount: Int = 0
     var removeBounds: Rect? = null
@@ -97,9 +98,9 @@ class AppDragState(
             if (b.contains(p)) {
                 val cols = homeColumns.coerceAtLeast(1)
                 val cw = b.width / cols
-                val ch = b.height / Prefs.HOME_ROWS
+                val ch = b.height / homeRows
                 val c = ((p.x - b.left) / cw).toInt().coerceIn(0, cols - 1)
-                val r = ((p.y - b.top) / ch).toInt().coerceIn(0, Prefs.HOME_ROWS - 1)
+                val r = ((p.y - b.top) / ch).toInt().coerceIn(0, homeRows - 1)
                 // Near the middle of a cell = on top of its icon.
                 val dx = abs(p.x - (b.left + (c + 0.5f) * cw)) / cw
                 val dy = abs(p.y - (b.top + (r + 0.42f) * ch)) / ch

@@ -37,7 +37,7 @@ class LauncherController(
     val prefs: Prefs,
     private val onLaunched: () -> Unit,
 ) {
-    private fun options(bounds: Rect?) = bounds?.let {
+    private fun options(bounds: Rect?) = bounds?.takeIf { prefs.settings.value.openAppAnimation }?.let {
         ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
     }
 
@@ -68,12 +68,26 @@ class LauncherController(
     fun toggleDock(app: AppEntry) {
         val l = layout()
         val to = if (app.key in l.dock) DropTarget.Remove else DropTarget.DockSlot(l.dock.size)
-        apply(l.drop(app.key, DragSource.Drawer, to, columns()))
+        apply(l.dropHere(app.key, DragSource.Drawer, to))
     }
 
     // ---------------------------------------------------------------- home grid & folders
 
-    private fun columns() = prefs.settings.value.columns
+    private fun columns() = prefs.settings.value.homeColumns
+    private fun rows() = prefs.settings.value.homeRows
+    private fun maxDock() = prefs.settings.value.dockSize
+
+    private fun HomeLayout.dropHere(key: String, from: DragSource, to: DropTarget) =
+        drop(key, from, to, columns(), rows = rows(), maxDock = maxDock())
+
+    /** Your own name for an app; empty = back to the original. */
+    fun renameApp(app: AppEntry, name: String) = prefs.update {
+        it.copy(customLabels = if (name.isBlank() || name == repo.originalLabel(app)) it.customLabels - app.key else it.customLabels + (app.key to name))
+    }
+
+    fun setHidden(app: AppEntry, hidden: Boolean) = prefs.update {
+        it.copy(hiddenApps = if (hidden) it.hiddenApps + app.key else it.hiddenApps - app.key)
+    }
 
     fun layout() = layoutOf(prefs.home.value, prefs.dock.value, prefs.folders.value, repo.apps.value)
 
@@ -89,7 +103,7 @@ class LauncherController(
                 var layout = outcome.layout
                 outcome.newFolder?.let { id ->
                     val apps = layout.folders[id]?.apps.orEmpty()
-                    layout = layout.rename(id, suggestFolderName(apps))
+                    layout = layout.rename(id, if (prefs.settings.value.autoNameFolders) suggestFolderName(apps) else "Folder")
                 }
                 prefs.setLayout(layout)
             }
@@ -99,26 +113,26 @@ class LauncherController(
     }
 
     /** [key] is an app key or a folder id. */
-    fun drop(key: String, from: DragSource, to: DropTarget) = apply(layout().drop(key, from, to, columns()))
+    fun drop(key: String, from: DragSource, to: DropTarget) = apply(layout().dropHere(key, from, to))
 
     fun isOnHome(app: AppEntry) = layout().containsApp(app.key) && app.key !in currentDock()
 
     fun addToHome(app: AppEntry) {
         val l = layout()
-        val cell = l.firstFree(columns())
+        val cell = l.firstFree(columns(), rows())
             ?: return apply(HomeLayout.Outcome.Refused("No room on the home screen"))
-        apply(l.drop(app.key, DragSource.Drawer, DropTarget.HomeCell(cell), columns()))
+        apply(l.dropHere(app.key, DragSource.Drawer, DropTarget.HomeCell(cell)))
     }
 
-    fun removeFromHome(app: AppEntry) = apply(layout().drop(app.key, DragSource.Drawer, DropTarget.Remove, columns()))
+    fun removeFromHome(app: AppEntry) = apply(layout().dropHere(app.key, DragSource.Drawer, DropTarget.Remove))
 
     fun removeFromFolder(app: AppEntry, folderId: String) {
         // Out of the folder, onto the home screen next to it (Pixel does the same).
         val l = layout()
         val near = l.home.entries.firstOrNull { it.value == folderId }?.key ?: 0
-        val free = HomeLayout.nearestFree(l.home, near, columns())
+        val free = HomeLayout.nearestFree(l.home, near, columns(), rows())
         val to = if (free != null) DropTarget.HomeCell(free) else DropTarget.Remove
-        apply(l.drop(app.key, DragSource.Folder(folderId), to, columns()))
+        apply(l.dropHere(app.key, DragSource.Folder(folderId), to))
     }
 
     fun renameFolder(folderId: String, name: String) {
@@ -127,9 +141,9 @@ class LauncherController(
         prefs.setFolders(l.rename(folderId, name).folders)
     }
 
-    fun ungroupFolder(folderId: String) = apply(layout().ungroup(folderId, columns()))
+    fun ungroupFolder(folderId: String) = apply(layout().ungroup(folderId, columns(), rows()))
 
-    fun removeFolder(folderId: String) = apply(layout().drop(folderId, DragSource.Drawer, DropTarget.Remove, columns()))
+    fun removeFolder(folderId: String) = apply(layout().dropHere(folderId, DragSource.Drawer, DropTarget.Remove))
 
     /**
      * Like Pixel: if the apps share a Play Store category ("Games", "Social"…) use that,
@@ -167,7 +181,7 @@ class BoundsRef {
  * Follows your finger while dragging and springs to the nearest end on release.
  */
 @Stable
-class DrawerState(private val scope: CoroutineScope) {
+class DrawerState(private val scope: CoroutineScope, private val speed: () -> Float = { 1f }) {
     var progress by mutableFloatStateOf(0f)
         private set
     private var anim: Job? = null
@@ -191,12 +205,18 @@ class DrawerState(private val scope: CoroutineScope) {
     fun animateTo(target: Float, velocity: Float = 0f) {
         anim?.cancel()
         if (progress == target) return
+        val k = speed()
+        if (k == 0f) {
+            progress = target
+            return
+        }
         anim = scope.launch {
             animate(
                 initialValue = progress,
                 targetValue = target,
                 initialVelocity = velocity,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                // Slower setting = softer spring (a spring's duration grows with 1/√stiffness).
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow / (k * k)),
             ) { value, _ -> progress = value.coerceIn(0f, 1f) }
             progress = target
         }

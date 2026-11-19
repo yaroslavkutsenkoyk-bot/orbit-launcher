@@ -1,7 +1,10 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
@@ -9,21 +12,26 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.orbit.launcher"
+        applicationId = "io.github.kutsenkoyaroslav2.orbit"
         minSdk = 31          // Android 12+: Material You colours, modern LauncherApps APIs
         targetSdk = 36       // runs fine on Android 17
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 20
+        versionName = "2.0"
     }
 
-    // One fixed key, so every build (GitHub or Android Studio) installs over the previous one
-    // without uninstalling. Fine for a personal app; don't use it for Play Store releases.
-    signingConfigs {
-        getByName("debug") {
-            storeFile = file("orbit-debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+    // Optional local signing key (never committed): if keystore.properties exists, release builds
+    // are signed with it so your own builds update each other. Without it (F-Droid, CI) the release
+    // APK is left unsigned and the store signs it.
+    val keyProps = rootProject.file("keystore.properties")
+    if (keyProps.exists()) {
+        val p = Properties().apply { keyProps.inputStream().use { load(it) } }
+        signingConfigs {
+            create("local") {
+                storeFile = rootProject.file(p.getProperty("storeFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
         }
     }
 
@@ -32,8 +40,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signs release builds with the debug key so you can sideload them.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("local")
         }
     }
 
@@ -81,6 +88,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    // Material You colour maths (turns one colour into a full light/dark scheme). MIT licence.
+    implementation("com.materialkolor:material-color-utilities:4.0.5")
 
     testImplementation("junit:junit:4.13.2")
     // Gesture tests run on the JVM with Robolectric (no phone needed): ./gradlew test

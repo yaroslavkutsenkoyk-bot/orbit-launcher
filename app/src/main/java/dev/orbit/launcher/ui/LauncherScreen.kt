@@ -23,6 +23,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import dev.orbit.launcher.Actions
+import dev.orbit.launcher.data.GestureAction
+import dev.orbit.launcher.data.ThemeMode
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.orbit.launcher.launcherApp
 import androidx.compose.foundation.layout.offset
@@ -47,7 +53,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
     val settings by app.prefs.settings.collectAsStateWithLifecycle()
     val latestSettings by rememberUpdatedState(settings)
     val scope = rememberCoroutineScope()
-    val drawer = remember { DrawerState(scope) }
+    val drawer = remember { DrawerState(scope) { latestSettings.animationScale } }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -89,7 +95,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
     // Drawer finished opening: pop the keyboard if the user wants that.
     LaunchedEffect(drawer) {
         snapshotFlow { drawer.progress >= 1f }.collect { open ->
-            if (open && latestSettings.autoKeyboard) {
+            if (open && (latestSettings.autoKeyboard || latestSettings.swipeUp == GestureAction.OPEN_SEARCH)) {
                 runCatching { focusRequester.requestFocus() }
                 keyboard?.show()
             }
@@ -116,13 +122,55 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
     BackHandler(enabled = drawerVisible) { drawer.animateTo(0f) }
 
     // Light status-bar icons over the wallpaper, dark ones over a light drawer.
-    val dark = isSystemInDarkTheme()
-    LaunchedEffect(drawerMostlyOpen, dark) {
+    val dark = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    LaunchedEffect(drawerMostlyOpen, dark, settings.showStatusBar, settings.drawerOpacity) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         WindowCompat.getInsetsController(window, view).apply {
-            val light = drawerMostlyOpen && !dark
+            val light = drawerMostlyOpen && !dark && settings.drawerOpacity > 0.75f
             isAppearanceLightStatusBars = light
             isAppearanceLightNavigationBars = light
+            if (settings.showStatusBar) {
+                show(WindowInsetsCompat.Type.statusBars())
+            } else {
+                // Hidden; a swipe from the top edge shows it for a moment.
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+    }
+
+    // "Blur wallpaper behind drawer": the system blurs everything behind Orbit's window — which
+    // is just the wallpaper — while the drawer is open.
+    LaunchedEffect(drawer, settings.drawerBlur, settings.drawerOpacity) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val wm = context.getSystemService(android.view.WindowManager::class.java)
+        val enabled = settings.drawerBlur && settings.drawerOpacity < 1f && wm.isCrossWindowBlurEnabled
+        snapshotFlow { if (enabled) (drawer.progress * 10).toInt() else 0 }.distinctUntilChanged().collect { step ->
+            val radius = step * 6
+            window.attributes = window.attributes.apply {
+                if (radius > 0) flags = flags or android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                else flags = flags and android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                blurBehindRadius = radius
+            }
+        }
+    }
+
+    fun onGesture(action: GestureAction) {
+        when (action) {
+            GestureAction.NOTHING, GestureAction.HOME_MENU -> Unit
+            GestureAction.NOTIFICATIONS -> Actions.expandNotifications(context)
+            GestureAction.QUICK_SETTINGS -> Actions.expandQuickSettings(context)
+            GestureAction.OPEN_DRAWER -> drawer.animateTo(1f)
+            GestureAction.OPEN_SEARCH -> {
+                runCatching { focusRequester.requestFocus() }
+                keyboard?.show()
+                drawer.animateTo(1f)
+            }
+            GestureAction.LAUNCHER_SETTINGS -> Actions.openLauncherSettings(context)
         }
     }
 
@@ -135,6 +183,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
                 drawer = drawer,
                 heightPx = heightPx,
                 settings = settings,
+                onGesture = ::onGesture,
                 onOpenSearch = {
                     runCatching { focusRequester.requestFocus() }
                     keyboard?.show()
@@ -165,6 +214,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
 
             FolderOverlay(settings.themedIcons)
 
+
             // The icon following your finger while you move an app or folder.
             drag.item?.let { item ->
                 val iconSize = 60.dp
@@ -183,7 +233,7 @@ fun LauncherScreen(vm: SearchViewModel, homePresses: Flow<Unit>) {
                             shape = CircleShape
                         }
                 when (item) {
-                    is DragItem.App -> AppIcon(item.app, iconSize, settings.themedIcons, floating)
+                    is DragItem.App -> AppIcon(item.app, iconSize * settings.iconScale, settings.themedIcons, floating)
                     is DragItem.Folder -> savedFolders[item.id]?.let { f ->
                         FolderPreview(f, remember(appList) { appList.associateBy { it.key } }, iconSize, settings.themedIcons, floating)
                     }

@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.widget.Toast
+import dev.orbit.launcher.data.LauncherSettings
+import dev.orbit.launcher.data.SearchEngine
 import dev.orbit.launcher.data.WebTarget
 import dev.orbit.launcher.search.ContactHit
 import dev.orbit.launcher.search.FileHit
@@ -17,11 +19,38 @@ import dev.orbit.launcher.search.FileHit
 object Actions {
     private const val GOOGLE_APP = "com.google.android.googlequicksearchbox"
 
-    /** Google search: the Google app if you have it (and chose it), otherwise your default browser. */
-    fun webSearch(context: Context, query: String, target: WebTarget) {
+    /** The name shown for an engine ("Search Google for …"). */
+    fun engineName(engine: SearchEngine): String = when (engine) {
+        SearchEngine.GOOGLE -> "Google"
+        SearchEngine.DUCKDUCKGO -> "DuckDuckGo"
+        SearchEngine.BING -> "Bing"
+        SearchEngine.BRAVE -> "Brave"
+        SearchEngine.STARTPAGE -> "Startpage"
+        SearchEngine.ECOSIA -> "Ecosia"
+        SearchEngine.YANDEX -> "Yandex"
+        SearchEngine.CUSTOM -> "the web"
+    }
+
+    /** Search URL with %s for the query. */
+    fun engineUrl(engine: SearchEngine, custom: String): String = when (engine) {
+        SearchEngine.GOOGLE -> "https://www.google.com/search?q=%s"
+        SearchEngine.DUCKDUCKGO -> "https://duckduckgo.com/?q=%s"
+        SearchEngine.BING -> "https://www.bing.com/search?q=%s"
+        SearchEngine.BRAVE -> "https://search.brave.com/search?q=%s"
+        SearchEngine.STARTPAGE -> "https://www.startpage.com/do/search?q=%s"
+        SearchEngine.ECOSIA -> "https://www.ecosia.org/search?q=%s"
+        SearchEngine.YANDEX -> "https://yandex.com/search/?text=%s"
+        SearchEngine.CUSTOM -> custom.takeIf { "%s" in it } ?: "https://duckduckgo.com/?q=%s"
+    }
+
+    /**
+     * Web search with your chosen engine. For Google, the Google app opens it if you have it
+     * and chose it; everything else opens in your default browser.
+     */
+    fun webSearch(context: Context, query: String, settings: LauncherSettings) {
         val q = query.trim()
         if (q.isEmpty()) return
-        if (target == WebTarget.GOOGLE_APP) {
+        if (settings.searchEngine == SearchEngine.GOOGLE && settings.webTarget == WebTarget.GOOGLE_APP) {
             val intent = Intent(Intent.ACTION_WEB_SEARCH)
                 .setPackage(GOOGLE_APP)
                 .putExtra(SearchManager.QUERY, q)
@@ -33,8 +62,8 @@ object Actions {
                 // No Google app on this ROM — fall back to the browser.
             }
         }
-        val uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))
-        start(context, Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        val url = engineUrl(settings.searchEngine, settings.customSearchUrl).replace("%s", Uri.encode(q))
+        start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
     }
 
     fun openContact(context: Context, c: ContactHit) {
@@ -60,6 +89,19 @@ object Actions {
         cm.setPrimaryClip(ClipData.newPlainText("Result", text))
         // Android 13+ shows its own "copied" confirmation.
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Copied $text", Toast.LENGTH_SHORT).show()
+    }
+
+    fun openClock(context: Context) =
+        start(context, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+
+    /** Pulls down the full quick settings panel. */
+    fun expandQuickSettings(context: Context) {
+        try {
+            val sbm = context.getSystemService("statusbar") ?: return
+            sbm.javaClass.getMethod("expandSettingsPanel").invoke(sbm)
+        } catch (e: Throwable) {
+            expandNotifications(context)
+        }
     }
 
     fun openCalendar(context: Context) =

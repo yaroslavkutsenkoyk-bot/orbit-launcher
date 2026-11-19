@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -22,32 +22,47 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import dev.orbit.launcher.data.AppEntry
-import dev.orbit.launcher.data.IconImage
+import dev.orbit.launcher.data.IconShape
+import dev.orbit.launcher.data.IconStyle
+import dev.orbit.launcher.data.LauncherSettings
 import dev.orbit.launcher.launcherApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** The icon style your settings ask for. */
+fun LauncherSettings.iconStyle(themedOverride: Boolean? = null) = IconStyle(
+    themed = themedOverride ?: themedIcons,
+    shape = iconShape,
+    pack = iconPack,
+    reshapeLegacy = reshapeLegacyIcons,
+)
+
+/** The outline icons and folders use (a circle when icons keep their own shape). */
+@Composable
+fun iconOutline() = IconShapes.composeShape(LocalSettings.current.iconShape.let { if (it == IconShape.SYSTEM) IconShape.CIRCLE else it })
+
+/** [size] is the final size; callers apply your icon-size setting. */
 @Composable
 fun AppIcon(app: AppEntry, size: Dp, themed: Boolean, modifier: Modifier = Modifier) {
     val repo = LocalContext.current.launcherApp.apps
-    val sizePx = with(LocalDensity.current) { size.roundToPx() }
+    val settings = LocalSettings.current
+    val style = settings.iconStyle(themed)
+    val sizePx = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
     // Monochrome layers are 108dp with the glyph in the middle 72dp, so load them larger.
-    val loadPx = if (themed) sizePx * 3 / 2 else sizePx
-    // State is created per app: when this slot is reused for a different app (search results
-    // changing as you type), it starts from that app's icon, never the previous one's.
-    val state = remember(app.key, loadPx, themed) { mutableStateOf(repo.cachedIcon(app, loadPx, themed)) }
+    val loadPx = if (style.themed) sizePx * 3 / 2 else sizePx
+    // State is created per app and style: a reused slot never shows the previous app's icon.
+    val state = remember(app.key, loadPx, style) { mutableStateOf(repo.cachedIcon(app, loadPx, style)) }
     LaunchedEffect(state) {
-        if (state.value == null) state.value = withContext(Dispatchers.IO) { repo.loadIcon(app, loadPx, themed) }
+        if (state.value == null) state.value = withContext(Dispatchers.IO) { repo.loadIcon(app, loadPx, style) }
     }
-    val icon: IconImage? by state
+    val icon by state
+    val outline = iconOutline()
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         val img = icon
         when {
-            img == null -> Box(
-                Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-            )
+            img == null -> Box(Modifier.size(size).clip(outline).background(MaterialTheme.colorScheme.surfaceVariant))
             img.isMonochrome -> Box(
-                Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                Modifier.size(size).clip(outline).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(

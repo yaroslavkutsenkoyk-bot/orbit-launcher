@@ -22,6 +22,7 @@ sealed interface DropTarget {
 }
 
 /** A folder: a name and its apps, in order. */
+@kotlinx.serialization.Serializable
 data class Folder(val name: String, val apps: List<String>)
 
 /**
@@ -44,7 +45,15 @@ data class HomeLayout(
      * Moves [key] (an app or a folder) from [from] to [to].
      * [newFolderId] makes an id when the drop creates a folder.
      */
-    fun drop(key: String, from: DragSource, to: DropTarget, columns: Int, newFolderId: () -> String = ::defaultFolderId): Outcome {
+    fun drop(
+        key: String,
+        from: DragSource,
+        to: DropTarget,
+        columns: Int,
+        newFolderId: () -> String = ::defaultFolderId,
+        rows: Int = HOME_ROWS,
+        maxDock: Int = MAX_DOCK,
+    ): Outcome {
         val home = home.toMutableMap()
         val dock = dock.toMutableList()
         val folders = folders.mapValues { it.value.copy(apps = it.value.apps.toMutableList()) }.toMutableMap()
@@ -121,7 +130,7 @@ data class HomeLayout(
                     else -> {
                         // From the drawer or a folder onto an occupied cell: nearest free one.
                         detach()
-                        val free = nearestFree(home, to.cell, columns)
+                        val free = nearestFree(home, to.cell, columns, rows)
                             ?: return Outcome.Refused("No room on the home screen")
                         home[free] = key
                     }
@@ -144,7 +153,7 @@ data class HomeLayout(
                     else -> {
                         val wasInDock = dockOrigin != null
                         detach()
-                        if (wasInDock || dock.size < MAX_DOCK) {
+                        if (wasInDock || dock.size < maxDock) {
                             dock.add(to.index.coerceIn(0, dock.size), key)
                         } else if (homeOrigin != null) {
                             // Dock full: swap with the dock icon under your finger.
@@ -153,7 +162,7 @@ data class HomeLayout(
                             dock[target] = key
                             home[homeOrigin] = displaced
                         } else {
-                            return Outcome.Refused("The fixed row holds $MAX_DOCK apps")
+                            return Outcome.Refused("The fixed row holds $maxDock apps")
                         }
                     }
                 }
@@ -203,7 +212,7 @@ data class HomeLayout(
     }
 
     /** Takes the apps out of a folder and puts them on the home screen. */
-    fun ungroup(folderId: String, columns: Int): Outcome {
+    fun ungroup(folderId: String, columns: Int, rows: Int = HOME_ROWS): Outcome {
         val f = folders[folderId] ?: return Outcome.Unchanged
         val home = home.toMutableMap()
         val dock = dock.toMutableList()
@@ -216,7 +225,7 @@ data class HomeLayout(
         if (cell != null && apps.isNotEmpty()) home[cell] = apps.removeAt(0)
         else if (dockIndex >= 0 && apps.isNotEmpty()) dock.add(dockIndex, apps.removeAt(0))
         for (app in apps) {
-            val free = nearestFree(home, cell ?: 0, columns) ?: return Outcome.Refused("No room on the home screen")
+            val free = nearestFree(home, cell ?: 0, columns, rows) ?: return Outcome.Refused("No room on the home screen")
             home[free] = app
         }
         return Outcome.Changed(HomeLayout(home, dock, folders - folderId))
@@ -227,8 +236,8 @@ data class HomeLayout(
         key in home.values || key in dock || folders.values.any { key in it.apps }
 
     /** First free cell, row by row. */
-    fun firstFree(columns: Int): Int? =
-        (0 until HOME_ROWS).flatMap { r -> (0 until columns).map { c -> r * HOME_STRIDE + c } }
+    fun firstFree(columns: Int, rows: Int = HOME_ROWS): Int? =
+        (0 until rows).flatMap { r -> (0 until columns).map { c -> r * HOME_STRIDE + c } }
             .firstOrNull { it !in home }
 
     companion object {
@@ -238,10 +247,10 @@ data class HomeLayout(
 
         fun defaultFolderId() = FOLDER_PREFIX + java.lang.Long.toString(System.nanoTime(), 36)
 
-        fun nearestFree(home: Map<Int, String>, cell: Int, columns: Int): Int? {
+        fun nearestFree(home: Map<Int, String>, cell: Int, columns: Int, rows: Int = HOME_ROWS): Int? {
             val r0 = cell / HOME_STRIDE
             val c0 = cell % HOME_STRIDE
-            return (0 until HOME_ROWS).flatMap { r -> (0 until columns).map { c -> r to c } }
+            return (0 until rows).flatMap { r -> (0 until columns).map { c -> r to c } }
                 .filter { (r, c) -> (r * HOME_STRIDE + c) !in home }
                 .minByOrNull { (r, c) -> abs(r - r0) * 10 + abs(c - c0) * 10 + r }
                 ?.let { (r, c) -> r * HOME_STRIDE + c }

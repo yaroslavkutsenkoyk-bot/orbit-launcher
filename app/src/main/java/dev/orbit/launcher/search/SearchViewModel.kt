@@ -37,7 +37,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     /** An app was opened while a search was typed: remember it for next time. */
     fun recordPick(app: AppEntry) {
         val q = _query.value.trim()
-        if (q.isEmpty()) return
+        if (q.isEmpty() || !prefs.settings.value.learnFromPicks) return
         viewModelScope.launch(Dispatchers.IO) { history.record(q, app.key) }
     }
 
@@ -77,15 +77,15 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, SearchResults())
 
-    /** Google suggestions for the current query; fetched 200 ms after typing stops. */
+    /** Your search engine's suggestions for the current query; fetched 200 ms after typing stops. */
     val webSuggestions: StateFlow<List<String>> =
-        combine(_query, prefs.settings.map { it.webSuggestions }) { q, on -> q.trim() to on }
+        combine(_query, prefs.settings.map { Triple(it.webSuggestions && it.webSection, it.searchEngine, Unit) }) { q, s -> Triple(q.trim(), s.first, s.second) }
             .distinctUntilChanged()
-            .mapLatest { (q, on) ->
+            .mapLatest { (q, on, engine) ->
                 if (!on || q.isEmpty()) emptyList()
                 else {
                     delay(200)
-                    web.fetch(q)
+                    web.fetch(q, engine)
                 }
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -103,11 +103,14 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
 
         // Apps: ones you opened after typing this before come first, then best match,
         // then how often you open them.
-        val learned = history.weights(q)
+        val learned = if (s.learnFromPicks) history.weights(q) else emptyMap()
+        // Without fuzzy search only real matches count: whole name, word starts, initials, contained.
+        val minScore = if (s.fuzzySearch) 1 else 600
+        val searchable = if (s.hiddenAppsInSearch) input.apps else input.apps.filter { it.key !in s.hiddenApps }
         val scored = SearchHistory.rank(
-            matches = input.apps.mapNotNull { app ->
+            matches = searchable.mapNotNull { app ->
                 val score = Matcher.score(q, app.label)
-                if (score > 0) app to score else null
+                if (score >= minScore) app to score else null
             },
             key = { it.first.key },
             score = { it.second },
@@ -117,12 +120,10 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
             // A learned pick counts as a perfect match: it wins Enter and shows its shortcuts.
             app to if ((learned[app.key] ?: 0.0) >= SearchHistory.MIN_WEIGHT) 1000 else score
         }
-        val apps = scored.take(s.columns * 2).map { it.first }
+        val apps = scored.take(s.drawerColumns * s.searchAppRows).map { it.first }
 
-        val calc = if (s.calculator) {
-            UnitConverter.convert(q)?.let { CalcHit("${it.from} =", it.to) }
-                ?: Calculator.evaluate(q)?.let { CalcHit("${it.expression} =", it.value) }
-        } else null
+        val calc = (if (s.unitConverter) UnitConverter.convert(q)?.let { CalcHit("${it.from} =", it.to) } else null)
+            ?: (if (s.calculator) Calculator.evaluate(q)?.let { CalcHit("${it.expression} =", it.value) } else null)
 
         val shortcuts = if (s.searchShortcuts) {
             val all = shortcuts()

@@ -101,9 +101,18 @@ fun SearchResultsList(
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottom + 16.dp),
     ) {
         if (nothingLocal) {
-            // No app, contact, file... matched: Google search takes over the whole list.
+            // No app, contact, file... matched: web search takes over the whole list.
             item(key = "web") {
-                WebSection(query, suggestions, prominent = true, settings = settings, onFill = onFill)
+                if (settings.webSection) {
+                    WebSection(query, suggestions, prominent = true, settings = settings, onFill = onFill)
+                } else {
+                    Text(
+                        "Nothing on your phone matches “$query”",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
             }
             return@LazyColumn
         }
@@ -126,14 +135,14 @@ fun SearchResultsList(
         if (results.apps.isNotEmpty()) {
             item(key = "apps") {
                 ResultCard(null) {
-                    results.apps.chunked(settings.columns).forEach { row ->
+                    results.apps.chunked(settings.drawerColumns).forEach { row ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                             row.forEach { app ->
                                 key(app.key) {
-                                    AppGridItem(app, themed = settings.themedIcons, modifier = Modifier.weight(1f))
+                                    AppGridItem(app, themed = settings.themedIcons, showLabel = settings.drawerLabels, modifier = Modifier.weight(1f))
                                 }
                             }
-                            repeat(settings.columns - row.size) { Spacer(Modifier.weight(1f)) }
+                            repeat(settings.drawerColumns - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -186,8 +195,10 @@ fun SearchResultsList(
             }
         }
 
-        item(key = "web") {
-            WebSection(query, suggestions, prominent = false, settings = settings, onFill = onFill)
+        if (settings.webSection) {
+            item(key = "web") {
+                WebSection(query, suggestions, prominent = false, settings = settings, onFill = onFill)
+            }
         }
     }
 }
@@ -365,13 +376,13 @@ private fun WebSection(
     onFill: (String) -> Unit,
 ) {
     val controller = LocalController.current
-    fun search(q: String) = controller.perform { Actions.webSearch(it, q, settings.webTarget) }
+    fun search(q: String) = controller.perform { Actions.webSearch(it, q, settings) }
 
     ResultCard(if (prominent) null else "Search the web") {
         ResultRow(
             leading = { IconCircle(Icons.Rounded.Public) },
             title = buildAnnotatedString {
-                append("Search Google for ")
+                append("Search ${Actions.engineName(settings.searchEngine)} for ")
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("“$query”") }
             },
             subtitle = null,

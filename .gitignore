@@ -7,3 +7,9 @@ build/
 captures/
 .kotlin/
 .robolectric-jars/
+
+# Local signing (never published)
+signing/
+keystore.properties
+*.keystore
+*.jks

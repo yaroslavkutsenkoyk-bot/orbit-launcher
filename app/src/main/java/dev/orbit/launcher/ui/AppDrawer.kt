@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -63,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.orbit.launcher.Actions
 import dev.orbit.launcher.data.AppEntry
+import dev.orbit.launcher.data.BarPosition
+import dev.orbit.launcher.data.DrawerSort
 import dev.orbit.launcher.data.LauncherSettings
 import dev.orbit.launcher.search.SearchViewModel
 import androidx.compose.runtime.rememberCoroutineScope
@@ -145,9 +148,9 @@ fun AppDrawer(
     val scope = rememberCoroutineScope()
 
     // What Enter will do, shown as grey text in the search box. Only once results match what's typed.
-    val ghost = remember(query, results, settings.enterAction, settings.webTarget) {
-        if (query.isBlank() || results.query != query.trim()) null
-        else ghostFor(query, results.enterTarget(settings.enterAction), settings.webTarget)
+    val ghost = remember(query, results, settings.enterAction, settings.searchEngine, settings.inlineHint) {
+        if (!settings.inlineHint || query.isBlank() || results.query != query.trim()) null
+        else ghostFor(query, results.enterTarget(settings.enterAction), Actions.engineName(settings.searchEngine))
     }
 
     fun onEnter() {
@@ -164,19 +167,13 @@ fun AppDrawer(
                 is EnterTarget.Setting -> controller.perform { Actions.start(it, t.hit.intent) }
                 is EnterTarget.File -> controller.perform { Actions.openFile(it, t.hit) }
                 is EnterTarget.Calc -> Actions.copy(context, t.hit.value)
-                EnterTarget.Web -> controller.perform { Actions.webSearch(it, q, settings.webTarget) }
+                EnterTarget.Web -> controller.perform { Actions.webSearch(it, q, settings) }
             }
         }
     }
 
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            // Claim every touch inside the drawer so none fall through to the home screen.
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .statusBarsPadding(),
-    ) {
+    val searchAtBottom = settings.drawerSearchPosition == BarPosition.BOTTOM
+    val field: @Composable (Modifier) -> Unit = { m ->
         SearchField(
             query = query,
             ghost = ghost,
@@ -184,20 +181,36 @@ fun AppDrawer(
             onEnter = ::onEnter,
             onSettings = { Actions.openLauncherSettings(context) },
             focusRequester = focusRequester,
-            modifier = Modifier.draggable(
+            shape = barShape(settings.searchBarShape),
+            modifier = m.draggable(
                 orientation = Orientation.Vertical,
                 state = rememberDraggableState { dy -> drawer.dragBy(-dy / heightPx) },
                 onDragStopped = { v -> drawer.settle(-v / heightPx, openThreshold = 0.7f) },
             ),
         )
+    }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = settings.drawerOpacity))
+            // Claim every touch inside the drawer so none fall through to the home screen.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .statusBarsPadding(),
+    ) {
+        if (!searchAtBottom) field(Modifier)
         Box(
             Modifier
                 .weight(1f)
-                .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
+                .then(
+                    if (searchAtBottom) Modifier
+                    else Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
+                )
                 .nestedScroll(connection),
         ) {
             if (query.isBlank()) {
-                AllAppsGrid(apps, counts, settings, gridState)
+                val visible = remember(apps, settings.hiddenApps) { apps.filter { it.key !in settings.hiddenApps } }
+                AllAppsGrid(visible, counts, settings, gridState, bottomInset = !searchAtBottom)
             } else {
                 SearchResultsList(
                     query = query.trim(),
@@ -208,6 +221,8 @@ fun AppDrawer(
                 )
             }
         }
+        // Search bar at the bottom, within thumb's reach; it rides up on top of the keyboard.
+        if (searchAtBottom) field(Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)))
     }
 }
 
@@ -219,6 +234,7 @@ private fun SearchField(
     onEnter: () -> Unit,
     onSettings: () -> Unit,
     focusRequester: FocusRequester,
+    shape: androidx.compose.ui.graphics.Shape,
     modifier: Modifier = Modifier,
 ) {
     // TextFieldValue so the cursor jumps to the end when a suggestion fills the box.
@@ -252,7 +268,7 @@ private fun SearchField(
             singleLine = true,
             visualTransformation = if (ghostText.isEmpty()) VisualTransformation.None
                 else GhostTransformation(ghostText, ghostColor),
-            shape = CircleShape,
+            shape = shape,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -294,30 +310,40 @@ private fun AllAppsGrid(
     counts: Map<String, Int>,
     settings: LauncherSettings,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    bottomInset: Boolean,
 ) {
-    // "Suggested": your most-opened apps, one row, like Pixel's prediction row.
-    val suggested = remember(apps, counts, settings.columns) {
-        apps.filter { (counts[it.key] ?: 0) > 0 }
-            .sortedByDescending { counts[it.key] ?: 0 }
-            .take(settings.columns)
+    val columns = settings.drawerColumns
+    val sorted = remember(apps, counts, settings.drawerSort) {
+        when (settings.drawerSort) {
+            DrawerSort.A_TO_Z -> apps
+            DrawerSort.MOST_USED -> apps.sortedByDescending { counts[it.key] ?: 0 }
+            DrawerSort.RECENTLY_INSTALLED -> apps.sortedByDescending { it.installTime }
+        }
     }
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // "Suggested": your most-opened apps, one row, like Pixel's prediction row.
+    val suggested = remember(apps, counts, columns, settings.drawerSuggestions, settings.drawerSort) {
+        if (!settings.drawerSuggestions || settings.drawerSort == DrawerSort.MOST_USED) emptyList()
+        else apps.filter { (counts[it.key] ?: 0) > 0 }
+            .sortedByDescending { counts[it.key] ?: 0 }
+            .take(columns)
+    }
+    val bottom = if (bottomInset) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     LazyVerticalGrid(
-        columns = GridCells.Fixed(settings.columns),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = bottom + 16.dp),
     ) {
         if (suggested.isNotEmpty()) {
             items(suggested, key = { "suggested:" + it.key }) { app ->
-                AppGridItem(app, themed = settings.themedIcons)
+                AppGridItem(app, themed = settings.themedIcons, showLabel = settings.drawerLabels)
             }
             item(key = "divider", span = { GridItemSpan(maxLineSpan) }) {
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
-        items(apps, key = { it.key }) { app ->
-            AppGridItem(app, themed = settings.themedIcons)
+        items(sorted, key = { it.key }) { app ->
+            AppGridItem(app, themed = settings.themedIcons, showLabel = settings.drawerLabels)
         }
     }
 }

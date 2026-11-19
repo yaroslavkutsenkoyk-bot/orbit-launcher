@@ -2,39 +2,12 @@ package dev.orbit.launcher.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-enum class EnterAction { TOP_RESULT, WEB_SEARCH }
-enum class WebTarget { GOOGLE_APP, BROWSER }
-
-/** Everything the user can change in Orbit settings. */
-data class LauncherSettings(
-    // Search sources
-    val searchShortcuts: Boolean = true,
-    val searchContacts: Boolean = true,
-    val searchSettings: Boolean = true,
-    val searchFiles: Boolean = true,
-    val calculator: Boolean = true,
-    val webSuggestions: Boolean = true,
-    // Behaviour
-    val autoKeyboard: Boolean = false,
-    val enterAction: EnterAction = EnterAction.TOP_RESULT,
-    val webTarget: WebTarget = WebTarget.GOOGLE_APP,
-    val swipeDownNotifications: Boolean = true,
-    // Look
-    val themedIcons: Boolean = false,
-    val columns: Int = 5,
-    val showDate: Boolean = true,
-    // Bottom rows
-    /** Bottom row: the apps you use most, changing over time. */
-    val frequentRow: Boolean = true,
-    /** Your pinned apps and folders, shown above the frequent row. */
-    val fixedRow: Boolean = true,
-)
 
 class Prefs(context: Context) {
     private val sp: SharedPreferences =
@@ -62,7 +35,7 @@ class Prefs(context: Context) {
             KEY_DOCK -> _dock.value = readDock()
             KEY_HOME -> _home.value = readHome()
             KEY_FOLDERS -> _folders.value = readFolders()
-            else -> _settings.value = read()
+            KEY_SETTINGS -> read().let { if (it != _settings.value) _settings.value = it }
         }
     }
 
@@ -70,45 +43,42 @@ class Prefs(context: Context) {
         sp.registerOnSharedPreferenceChangeListener(listener)
     }
 
-    private fun read() = LauncherSettings(
-        searchShortcuts = sp.getBoolean("search_shortcuts", true),
-        searchContacts = sp.getBoolean("search_contacts", true),
-        searchSettings = sp.getBoolean("search_settings", true),
-        searchFiles = sp.getBoolean("search_files", true),
-        calculator = sp.getBoolean("calculator", true),
-        webSuggestions = sp.getBoolean("web_suggestions", true),
-        autoKeyboard = sp.getBoolean("auto_keyboard", false),
-        enterAction = enumOr(sp.getString("enter_action", null), EnterAction.TOP_RESULT),
-        webTarget = enumOr(sp.getString("web_target", null), WebTarget.GOOGLE_APP),
-        swipeDownNotifications = sp.getBoolean("swipe_down_notifications", true),
-        themedIcons = sp.getBoolean("themed_icons", false),
-        columns = sp.getInt("columns", 5),
-        showDate = sp.getBoolean("show_date", true),
-        frequentRow = sp.getBoolean("frequent_row", true),
-        fixedRow = sp.getBoolean("fixed_row", true),
-    )
+    private fun read(): LauncherSettings {
+        sp.getString(KEY_SETTINGS, null)?.let { text ->
+            runCatching { return json.decodeFromString(LauncherSettings.serializer(), text).sanitized() }
+        }
+        // First run of 2.0: carry over the 1.x settings.
+        val migrated = LauncherSettings(
+            searchShortcuts = sp.getBoolean("search_shortcuts", true),
+            searchContacts = sp.getBoolean("search_contacts", true),
+            searchSettings = sp.getBoolean("search_settings", true),
+            searchFiles = sp.getBoolean("search_files", true),
+            calculator = sp.getBoolean("calculator", true),
+            webSuggestions = sp.getBoolean("web_suggestions", true),
+            autoKeyboard = sp.getBoolean("auto_keyboard", false),
+            enterAction = enumOr(sp.getString("enter_action", null), EnterAction.TOP_RESULT),
+            webTarget = enumOr(sp.getString("web_target", null), WebTarget.GOOGLE_APP),
+            swipeDown = if (sp.getBoolean("swipe_down_notifications", true)) GestureAction.NOTIFICATIONS else GestureAction.NOTHING,
+            themedIcons = sp.getBoolean("themed_icons", false),
+            homeColumns = sp.getInt("columns", 5),
+            drawerColumns = sp.getInt("columns", 5),
+            showDate = sp.getBoolean("show_date", true),
+            frequentRow = sp.getBoolean("frequent_row", true),
+            fixedRow = sp.getBoolean("fixed_row", true),
+        )
+        sp.edit().putString(KEY_SETTINGS, json.encodeToString(LauncherSettings.serializer(), migrated)).apply()
+        return migrated
+    }
 
     fun update(block: (LauncherSettings) -> LauncherSettings) {
-        val s = block(_settings.value)
-        sp.edit()
-            .putBoolean("search_shortcuts", s.searchShortcuts)
-            .putBoolean("search_contacts", s.searchContacts)
-            .putBoolean("search_settings", s.searchSettings)
-            .putBoolean("search_files", s.searchFiles)
-            .putBoolean("calculator", s.calculator)
-            .putBoolean("web_suggestions", s.webSuggestions)
-            .putBoolean("auto_keyboard", s.autoKeyboard)
-            .putString("enter_action", s.enterAction.name)
-            .putString("web_target", s.webTarget.name)
-            .putBoolean("swipe_down_notifications", s.swipeDownNotifications)
-            .putBoolean("themed_icons", s.themedIcons)
-            .putInt("columns", s.columns)
-            .putBoolean("show_date", s.showDate)
-            .putBoolean("frequent_row", s.frequentRow)
-            .putBoolean("fixed_row", s.fixedRow)
-            .apply()
+        val s = block(_settings.value).sanitized()
+        if (s == _settings.value) return
         _settings.value = s
+        sp.edit().putString(KEY_SETTINGS, json.encodeToString(LauncherSettings.serializer(), s)).apply()
     }
+
+    /** Back to the defaults (home screen, folders and fixed row are kept). */
+    fun resetSettings() = update { LauncherSettings() }
 
     // ---- Dock ----
 
@@ -160,6 +130,34 @@ class Prefs(context: Context) {
         setDock(layout.dock)
     }
 
+    // ---- Backup ----
+
+    /** Everything Orbit knows about your setup, as one JSON file. */
+    fun exportBackup(): String = json.encodeToString(
+        Backup.serializer(),
+        Backup(
+            settings = _settings.value,
+            home = _home.value.mapKeys { it.key.toString() },
+            dock = _dock.value,
+            folders = _folders.value,
+            launchCounts = _launchCounts.value,
+        ),
+    )
+
+    /** Replaces settings, home screen, fixed row and folders with a backup's. Throws on a bad file. */
+    fun importBackup(text: String) {
+        val b = json.decodeFromString(Backup.serializer(), text)
+        require(b.format == Backup.FORMAT) { "Not an Orbit backup" }
+        update { b.settings }
+        setFolders(b.folders)
+        setHome(b.home.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }.toMap())
+        b.dock?.let(::setDock)
+        if (b.launchCounts.isNotEmpty()) {
+            usage.edit().apply { b.launchCounts.forEach { (k, n) -> putInt(k, n) } }.apply()
+            _launchCounts.value = readCounts()
+        }
+    }
+
     // ---- Launch counts (used to rank apps and fill "Suggested") ----
 
     private val _launchCounts = MutableStateFlow(readCounts())
@@ -181,9 +179,34 @@ class Prefs(context: Context) {
         private const val KEY_DOCK = "dock"
         private const val KEY_HOME = "home_grid"
         private const val KEY_FOLDERS = "folders"
+        private const val KEY_SETTINGS = "settings_v2"
+
+        val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            coerceInputValues = true
+            prettyPrint = false
+        }
+        /** Defaults; the real sizes come from settings. */
         const val MAX_DOCK = 5
         const val HOME_ROWS = 5
         /** Cells are stored as row * 8 + column, so switching 4/5 columns doesn't scramble them. */
         const val HOME_STRIDE = 8
+    }
+}
+
+/** The backup file. "format" lets future versions recognise old backups. */
+@kotlinx.serialization.Serializable
+data class Backup(
+    val format: String = FORMAT,
+    val version: Int = 1,
+    val settings: LauncherSettings = LauncherSettings(),
+    val home: Map<String, String> = emptyMap(),
+    val dock: List<String>? = null,
+    val folders: Map<String, Folder> = emptyMap(),
+    val launchCounts: Map<String, Int> = emptyMap(),
+) {
+    companion object {
+        const val FORMAT = "orbit-launcher-backup"
     }
 }

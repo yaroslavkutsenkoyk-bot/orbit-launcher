@@ -2,7 +2,6 @@ package dev.orbit.launcher.search
 
 import dev.orbit.launcher.data.AppEntry
 import dev.orbit.launcher.data.EnterAction
-import dev.orbit.launcher.data.WebTarget
 
 /** What the keyboard's Enter key will do for the current results. */
 sealed interface EnterTarget {
@@ -44,7 +43,7 @@ data class Ghost(val completion: String, val note: String?) {
     }
 }
 
-fun ghostFor(typed: String, target: EnterTarget, webTarget: WebTarget): Ghost {
+fun ghostFor(typed: String, target: EnterTarget, engineName: String): Ghost {
     /** The untyped rest of [label] if [typed] is its beginning, else null. */
     fun rest(label: String): String? =
         if (label.startsWith(typed, ignoreCase = true)) label.substring(typed.length) else null
@@ -67,6 +66,6 @@ fun ghostFor(typed: String, target: EnterTarget, webTarget: WebTarget): Ghost {
         is EnterTarget.File ->
             rest(target.hit.name)?.let { Ghost(it, "File") } ?: Ghost("", "${target.hit.name} · File")
         is EnterTarget.Calc -> Ghost(" = ${target.hit.value}", "Copy")
-        EnterTarget.Web -> Ghost("", if (webTarget == WebTarget.GOOGLE_APP) "Search Google" else "Search Google in browser")
+        EnterTarget.Web -> Ghost("", "Search $engineName")
     }
 }

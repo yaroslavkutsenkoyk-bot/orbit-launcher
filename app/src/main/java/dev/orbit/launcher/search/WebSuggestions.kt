@@ -1,6 +1,7 @@
 package dev.orbit.launcher.search
 
 import android.util.LruCache
+import dev.orbit.launcher.data.SearchEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -9,28 +10,40 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
-/** Google's autocomplete endpoint — the same suggestions you see on google.com. */
+/**
+ * Autocomplete suggestions from your search engine (the same ones its website shows).
+ * All of these return the standard OpenSearch format: ["query", ["suggestion", …]].
+ */
 class WebSuggestions {
     private val cache = LruCache<String, List<String>>(64)
 
-    suspend fun fetch(query: String, limit: Int = 8): List<String> {
+    suspend fun fetch(query: String, engine: SearchEngine, limit: Int = 8): List<String> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        cache.get(q)?.let { return it }
+        val url = endpoint(engine, q) ?: return emptyList()
+        cache.get(url)?.let { return it }
         val result = withContext(Dispatchers.IO) {
-            runCatching { request(q) }.getOrDefault(emptyList())
+            runCatching { request(url, q) }.getOrDefault(emptyList())
         }.take(limit)
-        if (result.isNotEmpty()) cache.put(q, result)
+        if (result.isNotEmpty()) cache.put(url, result)
         return result
     }
 
-    private fun request(q: String): List<String> {
+    private fun endpoint(engine: SearchEngine, q: String): String? {
         val lang = Locale.getDefault().language.ifEmpty { "en" }
-        val url = URL(
-            "https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8" +
-                "&hl=$lang&q=" + URLEncoder.encode(q, "UTF-8")
-        )
-        val conn = url.openConnection() as HttpURLConnection
+        val e = URLEncoder.encode(q, "UTF-8")
+        return when (engine) {
+            SearchEngine.GOOGLE -> "https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&hl=$lang&q=$e"
+            SearchEngine.DUCKDUCKGO, SearchEngine.STARTPAGE, SearchEngine.CUSTOM -> "https://duckduckgo.com/ac/?type=list&q=$e"
+            SearchEngine.BING -> "https://api.bing.com/osjson.aspx?query=$e"
+            SearchEngine.BRAVE -> "https://search.brave.com/api/suggest?q=$e"
+            SearchEngine.ECOSIA -> "https://ac.ecosia.org/autocomplete?type=list&q=$e"
+            SearchEngine.YANDEX -> "https://suggest.yandex.com/suggest-ff.cgi?part=$e"
+        }
+    }
+
+    private fun request(url: String, q: String): List<String> {
+        val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 2500
             conn.readTimeout = 2500

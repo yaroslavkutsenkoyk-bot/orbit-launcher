@@ -87,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.launcher.data.AppEntry
 import dev.orbit.launcher.data.DragSource
 import dev.orbit.launcher.data.Folder
+import dev.orbit.launcher.data.FolderColor
+import dev.orbit.launcher.data.FolderStyle
 
 /**
  * Which folder is open, and how far its open animation has got (0 = the folder icon, 1 = fully open).
@@ -136,23 +138,59 @@ val LocalFolders = staticCompositionLocalOf<FolderState> { error("No FolderState
 /** The 2×2 preview of a folder's first apps, inside a soft circle. */
 @Composable
 fun FolderPreview(folder: Folder, apps: Map<String, AppEntry>, size: Dp, themed: Boolean, modifier: Modifier = Modifier) {
+    val settings = LocalSettings.current
+    val shown = folder.apps.mapNotNull(apps::get)
     Box(
         modifier
             .size(size)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f)),
+            .clip(iconOutline())
+            .background(folderColor(settings.folderColor, preview = true)),
         contentAlignment = Alignment.Center,
     ) {
-        val shown = folder.apps.mapNotNull(apps::get).take(4)
-        val mini = size * 0.36f
-        Column(verticalArrangement = Arrangement.spacedBy(size * 0.04f)) {
-            shown.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(size * 0.04f)) {
-                    row.forEach { AppIcon(it, mini, themed) }
-                    if (row.size == 1) Spacer(Modifier.size(mini))
+        when (settings.folderStyle) {
+            FolderStyle.GRID -> {
+                val mini = size * 0.36f
+                Column(verticalArrangement = Arrangement.spacedBy(size * 0.04f)) {
+                    shown.take(4).chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(size * 0.04f)) {
+                            row.forEach { AppIcon(it, mini, themed) }
+                            if (row.size == 1) Spacer(Modifier.size(mini))
+                        }
+                    }
                 }
             }
+            FolderStyle.STACK -> {
+                // Up to three icons fanned out, the first on top.
+                val mini = size * 0.5f
+                Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+                    shown.take(3).reversed().forEachIndexed { i, app ->
+                        val step = (shown.take(3).size - 1 - i)
+                        AppIcon(
+                            app, mini, themed,
+                            Modifier.graphicsLayer {
+                                translationX = (step - 1) * size.toPx() * 0.12f
+                                translationY = (step - 1) * size.toPx() * -0.06f
+                                rotationZ = (step - 1) * 8f
+                            },
+                        )
+                    }
+                }
+            }
+            FolderStyle.FIRST_APP -> {
+                shown.firstOrNull()?.let { AppIcon(it, size * 0.62f, themed) }
+            }
         }
+    }
+}
+
+/** Background of folders: the preview circle and the open panel. */
+@Composable
+fun folderColor(choice: FolderColor, preview: Boolean): Color {
+    val c = MaterialTheme.colorScheme
+    return when (choice) {
+        FolderColor.SURFACE -> if (preview) c.surfaceContainerHighest.copy(alpha = 0.88f) else c.surfaceContainer
+        FolderColor.ACCENT -> if (preview) c.primaryContainer.copy(alpha = 0.92f) else c.primaryContainer
+        FolderColor.TINTED_GLASS -> if (preview) c.surfaceContainerHighest.copy(alpha = 0.45f) else c.surfaceContainerHigh.copy(alpha = 0.72f)
     }
 }
 
@@ -173,6 +211,7 @@ fun FolderIcon(
     val drag = LocalDrag.current
     val folders = LocalFolders.current
     val haptics = LocalHapticFeedback.current
+    val settingsNow = LocalSettings.current
     val token = remember { Any() }
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val latestSource by rememberUpdatedState(source)
@@ -206,13 +245,13 @@ fun FolderIcon(
                     interactionSource = interactions,
                     onTap = { folders.open(id) },
                     onLongPress = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (settingsNow.haptics) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         lifted = true
                     },
                     onMenu = { lifted = false; menuOpen = true },
                     onDragStart = { local ->
                         lifted = false
-                        drag.start(token, DragItem.Folder(id), latestSource, window(local))
+                        if (!settingsNow.lockLayout) drag.start(token, DragItem.Folder(id), latestSource, window(local))
                     },
                     onDrag = { local -> if (drag.isOwnedBy(token)) drag.position = window(local) },
                     onDragEnd = { drag.finish(token) },
@@ -222,24 +261,12 @@ fun FolderIcon(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             FolderPreview(
-                folder, apps, iconSize, themed,
+                folder, apps, iconSize * LocalSettings.current.iconScale, themed,
                 Modifier
                     .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (previewHidden) 0f else 1f }
                     .onGloballyPositioned { folders.iconBounds[id] = it.boundsInWindow() },
             )
-            if (showLabel) {
-                Text(
-                    text = folder.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = Color.White,
-                        shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 6f),
-                    ),
-                    modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
-                )
-            }
+            if (showLabel) AppLabel(folder.name, onWallpaper = true)
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, shape = RoundedCornerShape(20.dp)) {
             DropdownMenuItem(
@@ -281,12 +308,16 @@ fun FolderOverlay(themed: Boolean) {
     // Folder deleted while open (e.g. its last apps uninstalled).
     LaunchedEffect(id, folder) { if (id != null && folder == null) state.close(animate = false) }
 
+    val settings = LocalSettings.current
+    val speed = settings.animationScale
     LaunchedEffect(id, state.isOpen) {
         if (id == null) return@LaunchedEffect
         if (state.isOpen) {
-            state.progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
+            if (speed == 0f) state.progress.snapTo(1f)
+            else state.progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow / (speed * speed)))
         } else {
-            state.progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium))
+            if (speed == 0f) state.progress.snapTo(0f)
+            else state.progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium / (speed * speed)))
             state.closed()
         }
     }
@@ -302,7 +333,9 @@ fun FolderOverlay(themed: Boolean) {
 
     // While an app is dragged out, the folder fades away but stays alive so the drag keeps going.
     val draggingOut = drag.active && drag.source is DragSource.Folder
-    val panelColor = MaterialTheme.colorScheme.surfaceContainer
+    val panelColor = folderColor(settings.folderColor, preview = false)
+    // "Grow out of the icon" off: the folder simply fades in where it opens.
+    val grow = settings.folderOpenAnimation
     val density = LocalDensity.current
     val panelRadius = with(density) { 32.dp.toPx() }
     val overlayCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -310,6 +343,7 @@ fun FolderOverlay(themed: Boolean) {
 
     /** The folder icon's rect, in this overlay's coordinates. */
     fun origin(): Rect? {
+        if (!grow) return panel
         val window = state.iconBounds[id] ?: return null
         val c = overlayCoords[0]?.takeIf { it.isAttached } ?: return window
         val tl = c.windowToLocal(window.topLeft)
@@ -332,7 +366,7 @@ fun FolderOverlay(themed: Boolean) {
                 val radius = lerp(from.minDimension / 2f, panelRadius, p.coerceIn(0f, 1f))
                     .coerceAtMost(r.minDimension / 2f)
                 drawRoundRect(
-                    color = panelColor,
+                    color = if (grow) panelColor else panelColor.copy(alpha = panelColor.alpha * p.coerceIn(0f, 1f)),
                     topLeft = r.topLeft,
                     size = r.size,
                     cornerRadius = CornerRadius(radius),
@@ -358,7 +392,7 @@ fun FolderOverlay(themed: Boolean) {
                     val p = state.progress.value
                     val to = panel
                     val from = origin()
-                    alpha = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    alpha = if (grow) ((p - 0.45f) / 0.55f).coerceIn(0f, 1f) else p.coerceIn(0f, 1f)
                     if (to != null && from != null) {
                         val k = (1f - p).coerceIn(0f, 1f)
                         translationX = (from.center.x - to.center.x) * k
@@ -372,7 +406,7 @@ fun FolderOverlay(themed: Boolean) {
         ) {
             FolderName(id, folder.name, focusOnOpen = state.renaming)
             val members = folder.apps.mapNotNull(apps::get)
-            val columns = 4
+            val columns = settings.folderColumns
             Column(
                 Modifier
                     .padding(top = 12.dp)

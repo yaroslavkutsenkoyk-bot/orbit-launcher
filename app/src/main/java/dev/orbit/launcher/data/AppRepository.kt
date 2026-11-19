@@ -35,7 +35,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.Collator
 
@@ -48,6 +53,16 @@ data class AppEntry(
     val user: UserHandle,
     val isWork: Boolean,
     val isSystem: Boolean,
+    /** When it was installed (for "recently installed" sorting). */
+    val installTime: Long = 0L,
+)
+
+/** How icons should look; part of the icon cache key. */
+data class IconStyle(
+    val themed: Boolean = false,
+    val shape: IconShape = IconShape.SYSTEM,
+    val pack: String? = null,
+    val reshapeLegacy: Boolean = true,
 )
 
 /** A rendered icon. Monochrome icons are tinted by the UI ("themed icons"). */
@@ -60,7 +75,21 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
-    val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
+
+    /** Every launchable app, with your own names applied and sorted A–Z by them. */
+    val apps: StateFlow<List<AppEntry>> = combine(
+        _apps,
+        prefs.settings.map { it.customLabels }.distinctUntilChanged(),
+    ) { list, labels ->
+        if (labels.isEmpty()) list
+        else {
+            val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+            list.map { e -> labels[e.key]?.takeIf { it.isNotBlank() }?.let { e.copy(label = it) } ?: e }
+                .sortedWith(compareBy<AppEntry, String>(collator) { it.label }.thenBy { it.isWork })
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    val iconPacks = IconPacks(context)
 
     /** Bumped whenever any app's shortcuts change, so search re-indexes them. */
     private val _shortcutsVersion = MutableStateFlow(0)
@@ -142,6 +171,7 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
                     user = user,
                     isWork = user != me,
                     isSystem = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                    installTime = info.firstInstallTime,
                 )
                 map[key] = info
             }
@@ -157,28 +187,44 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
 
     // ---------------------------------------------------------------- icons
 
-    fun cachedIcon(entry: AppEntry, sizePx: Int, themed: Boolean): IconImage? =
-        iconCache.get("${entry.key}|$sizePx|$themed")
+    private fun cacheKey(entry: AppEntry, sizePx: Int, style: IconStyle) = "${entry.key}|$sizePx|$style"
+
+    fun cachedIcon(entry: AppEntry, sizePx: Int, style: IconStyle): IconImage? =
+        iconCache.get(cacheKey(entry, sizePx, style))
 
     /** Call off the main thread. */
-    fun loadIcon(entry: AppEntry, sizePx: Int, themed: Boolean): IconImage? {
-        val cacheKey = "${entry.key}|$sizePx|$themed"
-        iconCache.get(cacheKey)?.let { return it }
+    fun loadIcon(entry: AppEntry, sizePx: Int, style: IconStyle): IconImage? {
+        val key = cacheKey(entry, sizePx, style)
+        iconCache.get(key)?.let { return it }
         val info = infos[entry.key] ?: return null
+        val density = context.resources.displayMetrics.densityDpi
         val image = try {
-            var themedImage: IconImage? = null
-            if (themed && Build.VERSION.SDK_INT >= 33) {
-                val raw = info.getIcon(0)
-                val mono = (raw as? AdaptiveIconDrawable)?.monochrome
-                if (mono != null) themedImage = IconImage(mono.toBitmap(sizePx, sizePx).asImageBitmap(), true)
+            val fromPack = style.pack?.let { iconPacks.iconFor(it, entry.component, density) }
+            val raw = fromPack ?: info.getIcon(density)
+            val mono = if (style.themed && fromPack == null && Build.VERSION.SDK_INT >= 33) (raw as? AdaptiveIconDrawable)?.monochrome else null
+            when {
+                mono != null -> IconImage(mono.toBitmap(sizePx, sizePx).asImageBitmap(), true)
+                fromPack == null && style.shape == IconShape.SYSTEM ->
+                    IconImage(info.getBadgedIcon(density).toBitmap(sizePx, sizePx).asImageBitmap(), false)
+                else -> {
+                    // Pack icons are already designed; only adaptive ones get our shape.
+                    val shaped = IconRenderer.render(raw, style.shape, sizePx, reshapeLegacy = style.reshapeLegacy && fromPack == null)
+                    val badged = context.packageManager.getUserBadgedIcon(android.graphics.drawable.BitmapDrawable(context.resources, shaped), entry.user)
+                    IconImage(badged.toBitmap(sizePx, sizePx).asImageBitmap(), false)
+                }
             }
-            themedImage ?: IconImage(info.getBadgedIcon(0).toBitmap(sizePx, sizePx).asImageBitmap(), false)
         } catch (e: Exception) {
             Log.w(TAG, "Icon failed for ${entry.key}", e)
             return null
         }
-        iconCache.put(cacheKey, image)
+        iconCache.put(key, image)
         return image
+    }
+
+    /** Drop rendered icons (after changing shape, icon pack…). */
+    fun clearIconCache() {
+        iconCache.evictAll()
+        iconPacks.invalidate()
     }
 
     // ------------------------------------------------------------ launching
@@ -230,9 +276,9 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
     /** Every app shortcut on the device, paired with its app. Call off the main thread. */
     fun allShortcuts(): List<Pair<AppEntry, ShortcutInfo>> {
         if (!hasShortcutPermission()) return emptyList()
-        val byComponent = _apps.value.associateBy { keyOf(it.component, it.user) }
+        val byComponent = apps.value.associateBy { keyOf(it.component, it.user) }
         val out = ArrayList<Pair<AppEntry, ShortcutInfo>>()
-        for (app in _apps.value.distinctBy { it.packageName to it.user }) {
+        for (app in apps.value.distinctBy { it.packageName to it.user }) {
             val query = LauncherApps.ShortcutQuery()
                 .setPackage(app.packageName)
                 .setQueryFlags(
@@ -284,14 +330,17 @@ class AppRepository(private val context: Context, private val prefs: Prefs) {
             Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE),
             Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
         )
-        val apps = _apps.value.filter { it.user == me }
+        val apps = apps.value.filter { it.user == me }
         return intents.mapNotNull { intent ->
             val pkg = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
             apps.firstOrNull { it.packageName == pkg }?.key
         }.distinct()
     }
 
-    fun find(key: String): AppEntry? = _apps.value.firstOrNull { it.key == key }
+    /** The app's own name (ignoring your rename). */
+    fun originalLabel(app: AppEntry): String? = _apps.value.firstOrNull { it.key == app.key }?.label
+
+    fun find(key: String): AppEntry? = apps.value.firstOrNull { it.key == key }
 
     companion object {
         private const val TAG = "OrbitApps"

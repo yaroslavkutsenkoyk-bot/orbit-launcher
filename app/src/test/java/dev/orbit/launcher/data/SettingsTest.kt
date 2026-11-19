@@ -107,4 +107,14 @@ class SettingsTest {
     }
 
     private fun androidx.compose.ui.graphics.Color.luminance() = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+    @Test fun defaultDesignUndoesOtherDesigns() {
+        val mine = LauncherSettings(hiddenApps = setOf("x"), swipeUp = GestureAction.OPEN_SEARCH, homeRows = 6)
+        val defaults = Designs.byId("default")!!
+        for (d in Designs.all) {
+            val back = defaults.transform(d.transform(mine))
+            assertEquals(d.id, mine, back)
+        }
+        assertEquals("default", Designs.all.first().id)
+    }
 }

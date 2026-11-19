@@ -14,6 +14,9 @@ object Designs {
     )
 
     val all = listOf(
+        Design("default", "Default", "Orbit as it first came — undoes every look change, keeps your apps and settings") {
+            it.withDefaultLook()
+        },
         Design("pixel", "Pixel", "Wallpaper colours, round icons, pill search bar — like a Pixel phone") {
             it.copy(
                 colorSource = ColorSource.WALLPAPER, paletteStyle = PaletteStyle.TONAL_SPOT, contrast = Contrast.STANDARD,
@@ -78,4 +81,26 @@ object Designs {
     )
 
     fun byId(id: String) = all.firstOrNull { it.id == id }
+
+    /** Every appearance option back to its default; layout, apps, search and gestures untouched. */
+    fun LauncherSettings.withDefaultLook(): LauncherSettings {
+        val d = LauncherSettings()
+        return copy(
+            // Colours & text
+            colorSource = d.colorSource, preset = d.preset, customColor = d.customColor, paletteStyle = d.paletteStyle,
+            themeMode = d.themeMode, pureBlack = d.pureBlack, contrast = d.contrast, font = d.font, textScale = d.textScale,
+            // Icons & labels
+            iconShape = d.iconShape, iconScale = d.iconScale, iconPack = d.iconPack, themedIcons = d.themedIcons,
+            reshapeLegacyIcons = d.reshapeLegacyIcons, labelSize = d.labelSize, twoLineLabels = d.twoLineLabels,
+            homeLabels = d.homeLabels, drawerLabels = d.drawerLabels, dockLabels = d.dockLabels,
+            // Home screen look
+            homeColumns = d.homeColumns, drawerColumns = d.drawerColumns, wallpaperDim = d.wallpaperDim,
+            showClock = d.showClock, showDate = d.showDate, dateStyle = d.dateStyle, glanceAlign = d.glanceAlign, glanceSize = d.glanceSize,
+            searchBarShape = d.searchBarShape, searchBarOpacity = d.searchBarOpacity,
+            dockBackground = d.dockBackground, dockOpacity = d.dockOpacity,
+            // Drawer & folders look
+            drawerOpacity = d.drawerOpacity, drawerBlur = d.drawerBlur,
+            folderStyle = d.folderStyle, folderColor = d.folderColor,
+        )
+    }
 }

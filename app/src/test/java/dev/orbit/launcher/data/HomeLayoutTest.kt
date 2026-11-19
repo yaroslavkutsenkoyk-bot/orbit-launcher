@@ -33,17 +33,19 @@ class HomeLayoutTest {
 
     @Test fun homeToDockAndBack() {
         val start = HomeLayout(mapOf(cell(0, 0) to "a"), listOf("x", "y"))
-        val inDock = start.drop("a", DragSource.Home(cell(0, 0)), DropTarget.DockSlot(1), 5).layout()
-        assertEquals(listOf("x", "a", "y"), inDock.dock)
+        // Slot 2 is empty: "a" lands there, nothing else moves.
+        val inDock = start.drop("a", DragSource.Home(cell(0, 0)), DropTarget.DockSlot(2), 5).layout()
+        assertEquals(slots("x", "y", "a"), inDock.dock)
         assertTrue(inDock.home.isEmpty())
-        val back = inDock.drop("a", DragSource.Dock(1), DropTarget.HomeCell(cell(3, 1)), 5).layout()
-        assertEquals(listOf("x", "y"), back.dock)
+        val back = inDock.drop("a", DragSource.Dock(2), DropTarget.HomeCell(cell(3, 1)), 5).layout()
+        assertEquals(slots("x", "y"), back.dock)
         assertEquals(mapOf(cell(3, 1) to "a"), back.home)
     }
 
     @Test fun reorderDock() {
+        // Moving onto a taken slot swaps the two; the others stay put.
         val l = HomeLayout(emptyMap(), listOf("a", "b", "c")).drop("a", DragSource.Dock(0), DropTarget.DockSlot(2), 5).layout()
-        assertEquals(listOf("b", "c", "a"), l.dock)
+        assertEquals(slots("c", "b", "a"), l.dock)
     }
 
     @Test fun fullDock() {
@@ -57,7 +59,7 @@ class HomeLayoutTest {
     @Test fun remove() {
         val l = HomeLayout(mapOf(cell(0, 0) to "a"), listOf("b"))
         assertTrue(l.drop("a", DragSource.Home(cell(0, 0)), DropTarget.Remove, 5).layout().home.isEmpty())
-        assertTrue(l.drop("b", DragSource.Dock(0), DropTarget.Remove, 5).layout().dock.isEmpty())
+        assertTrue(l.drop("b", DragSource.Dock(0), DropTarget.Remove, 5).layout().dock.all { it == HomeLayout.EMPTY })
         assertEquals(Outcome.Unchanged, l.drop("a", DragSource.Home(cell(0, 0)), DropTarget.None, 5))
     }
 
@@ -104,7 +106,7 @@ class HomeLayoutTest {
     @Test fun movingFolderKeepsItsApps() {
         val start = HomeLayout(mapOf(cell(0, 0) to "folder:x"), listOf("d"), mapOf("folder:x" to Folder("F", listOf("b", "c"))))
         val l = start.drop("folder:x", DragSource.Home(cell(0, 0)), DropTarget.DockSlot(1), 5, ::next).layout()
-        assertEquals(listOf("d", "folder:x"), l.dock)
+        assertEquals(slots("d", "folder:x"), l.dock)
         assertEquals(listOf("b", "c"), l.folders["folder:x"]!!.apps)
         assertTrue(l.home.isEmpty())
     }
@@ -119,7 +121,7 @@ class HomeLayoutTest {
     @Test fun dockMergeMakesFolder() {
         val start = HomeLayout(mapOf(cell(0, 0) to "a"), listOf("x", "y"))
         val l = start.drop("a", DragSource.Home(cell(0, 0)), DropTarget.DockSlot(1, merge = true), 5, ::next).layout()
-        assertEquals(listOf("x", "folder:1"), l.dock)
+        assertEquals(slots("x", "folder:1"), l.dock)
         assertEquals(listOf("y", "a"), l.folders["folder:1"]!!.apps)
     }
 
@@ -140,8 +142,58 @@ class HomeLayoutTest {
         val start = HomeLayout(mapOf(cell(0, 0) to "folder:x", cell(0, 1) to "gone"), listOf("gone2", "d"), mapOf("folder:x" to Folder("F", listOf("a", "gone3"))))
         val l = start.pruned(setOf("a", "d"))
         assertEquals(mapOf(cell(0, 0) to "a"), l.home) // the folder had one app left, so it became that app
-        assertEquals(listOf("d"), l.dock)
+        assertEquals(listOf(HomeLayout.EMPTY, "d"), l.dock) // "gone2"'s slot stays, empty
         assertTrue(l.folders.isEmpty())
         assertTrue(l.containsApp("a"))
+    }
+
+    // ------------------------------------------------------------------ fixed row = fixed slots
+
+    /** A 5-slot dock with these in the first slots and the rest empty. */
+    private fun slots(vararg keys: String) = HomeLayout.padded(keys.toList(), 5)
+
+    @Test fun removingFromDockLeavesAGapNotAShift() {
+        val l = HomeLayout(emptyMap(), listOf("a", "b", "c", "d")).drop("b", DragSource.Dock(1), DropTarget.Remove, 5).layout()
+        assertEquals(listOf("a", HomeLayout.EMPTY, "c", "d", HomeLayout.EMPTY), l.dock)
+    }
+
+    @Test fun droppingIntoAnEmptySlotPutsItExactlyThere() {
+        val l = HomeLayout(emptyMap(), listOf("a")).drop("z", DragSource.Drawer, DropTarget.DockSlot(4), 5).layout()
+        assertEquals(listOf("a", HomeLayout.EMPTY, HomeLayout.EMPTY, HomeLayout.EMPTY, "z"), l.dock)
+    }
+
+    @Test fun movingWithinDockToEmptySlotMovesOnlyThatIcon() {
+        val l = HomeLayout(emptyMap(), listOf("a", "b", "c")).drop("a", DragSource.Dock(0), DropTarget.DockSlot(4), 5).layout()
+        assertEquals(listOf(HomeLayout.EMPTY, "b", "c", HomeLayout.EMPTY, "a"), l.dock)
+    }
+
+    @Test fun drawerOntoTakenSlotUsesNearestEmptySlot() {
+        val l = HomeLayout(emptyMap(), listOf("a", "b", HomeLayout.EMPTY, "d", HomeLayout.EMPTY)).drop("z", DragSource.Drawer, DropTarget.DockSlot(1), 5).layout()
+        assertEquals(listOf("a", "b", "z", "d", HomeLayout.EMPTY), l.dock)
+    }
+
+    @Test fun droppingOnItsOwnSlotChangesNothing() {
+        val start = HomeLayout(emptyMap(), listOf("a", "b"))
+        assertEquals(Outcome.Unchanged, start.drop("b", DragSource.Dock(1), DropTarget.DockSlot(1), 5))
+        assertEquals(Outcome.Unchanged, start.drop("b", DragSource.Dock(1), DropTarget.DockSlot(1, merge = true), 5))
+    }
+
+    @Test fun dockToHomeSwapKeepsSlot() {
+        val start = HomeLayout(mapOf(cell(0, 0) to "h"), listOf("a", "b", "c"))
+        val l = start.drop("b", DragSource.Dock(1), DropTarget.HomeCell(cell(0, 0)), 5).layout()
+        assertEquals(slots("a", "h", "c"), l.dock)
+        assertEquals(mapOf(cell(0, 0) to "b"), l.home)
+    }
+
+    @Test fun shrinkingTheRowKeepsIconsWhenThereIsRoom() {
+        val l = HomeLayout(emptyMap(), listOf("a", HomeLayout.EMPTY, "c", HomeLayout.EMPTY, "e")).withDockSize(3)
+        assertEquals(listOf("a", "e", "c"), l.dock)
+        assertEquals(1, HomeLayout(emptyMap(), listOf("a", HomeLayout.EMPTY, "c")).firstFreeDockSlot(3))
+    }
+
+    @Test fun folderInDockKeepsSlotWhenEmptiedToOneApp() {
+        val start = HomeLayout(emptyMap(), listOf("a", "folder:x", "c"), mapOf("folder:x" to Folder("F", listOf("p", "q"))))
+        val l = start.drop("q", DragSource.Folder("folder:x"), DropTarget.Remove, 5).layout()
+        assertEquals(slots("a", "p", "c"), l.dock)
     }
 }

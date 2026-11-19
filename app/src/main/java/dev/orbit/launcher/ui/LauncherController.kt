@@ -67,7 +67,12 @@ class LauncherController(
 
     fun toggleDock(app: AppEntry) {
         val l = layout()
-        val to = if (app.key in l.dock) DropTarget.Remove else DropTarget.DockSlot(l.dock.size)
+        val to = if (app.key in l.dock) {
+            DropTarget.Remove
+        } else {
+            val slot = l.firstFreeDockSlot(maxDock()) ?: return apply(HomeLayout.Outcome.Refused("The fixed row is full"))
+            DropTarget.DockSlot(slot)
+        }
         apply(l.dropHere(app.key, DragSource.Drawer, to))
     }
 
@@ -93,7 +98,7 @@ class LauncherController(
 
     /** The saved layout minus uninstalled apps. Until the app list has loaded, shown as saved. */
     fun layoutOf(home: Map<Int, String>, dock: List<String>?, folders: Map<String, Folder>, apps: List<AppEntry>): HomeLayout {
-        val raw = HomeLayout(home, dock ?: repo.defaultDock(), folders)
+        val raw = HomeLayout(home, dock ?: repo.defaultDock(), folders).withDockSize(maxDock())
         return if (apps.isEmpty()) raw else raw.pruned(apps.mapTo(HashSet()) { it.key })
     }
 

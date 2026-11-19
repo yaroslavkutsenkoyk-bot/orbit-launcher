@@ -83,7 +83,8 @@ class Prefs(context: Context) {
     // ---- Dock ----
 
     private fun readDock(): List<String>? =
-        sp.getString(KEY_DOCK, null)?.split('\n')?.filter { it.isNotBlank() }
+        // Empty lines are empty slots, so positions survive a restart.
+        sp.getString(KEY_DOCK, null)?.split('\n')?.map { it.trim() }
 
     fun setDock(keys: List<String>) {
         sp.edit().putString(KEY_DOCK, keys.joinToString("\n")).apply()

@@ -242,7 +242,8 @@ private fun rememberLayout(): Pair<HomeLayout, Map<String, AppEntry>> {
     val dock by controller.prefs.dock.collectAsState()
     val folders by controller.prefs.folders.collectAsState()
     val byKey = remember(apps) { apps.associateBy { it.key } }
-    val layout = remember(home, dock, folders, apps) { controller.layoutOf(home, dock, folders, apps) }
+    val dockSize = LocalSettings.current.dockSize
+    val layout = remember(home, dock, folders, apps, dockSize) { controller.layoutOf(home, dock, folders, apps) }
     return layout to byKey
 }
 
@@ -254,26 +255,35 @@ private fun Modifier.rowBackground(settings: LauncherSettings, color: Color): Mo
 private fun Dock(settings: LauncherSettings) {
     val drag = LocalDrag.current
     val (layout, byKey) = rememberLayout()
-    val dock = layout.dock
-    SideEffect { drag.dockCount = dock.size }
-    val hover = if (drag.active) drag.targetAt(drag.position) else null
+    val size = settings.dockSize
+    // Exactly `size` fixed slots; empty ones stay empty, nothing shifts.
+    val slots = layout.dock.take(size)
+    SideEffect { drag.dockCount = size }
+    val hover = if (drag.active) drag.targetAt(drag.position) as? DropTarget.DockSlot else null
+    val highlight = Color.White.copy(alpha = 0.18f)
+    val cellHeight = if (settings.dockLabels) 96.dp else 76.dp
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)
             .rowBackground(settings, MaterialTheme.colorScheme.surfaceContainerHigh)
-            .heightIn(min = 72.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(
-                if (hover is DropTarget.DockSlot && !hover.merge) Color.White.copy(alpha = 0.18f) else Color.Transparent
-            )
             .onGloballyPositioned { drag.dockBounds = it.boundsInWindow() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        dock.forEachIndexed { index, key ->
-            val mergeHere = hover is DropTarget.DockSlot && hover.merge && hover.index == index
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                key(key) {
+        for (index in 0 until size) {
+            val key = slots.getOrNull(index)?.takeIf { it != HomeLayout.EMPTY }
+            val here = hover?.index == index
+            val mergeHere = here && hover.merge && key != null
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(cellHeight)
+                    .padding(2.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (here && !mergeHere) highlight else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (key != null) key(key) {
                     if (HomeLayout.isFolder(key)) {
                         layout.folders[key]?.let { folder ->
                             FolderIcon(
@@ -298,8 +308,6 @@ private fun Dock(settings: LauncherSettings) {
                 }
             }
         }
-        // Empty slots keep icons the same width whatever the row size.
-        repeat((settings.dockSize - dock.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -323,7 +331,7 @@ private fun FrequentRow(settings: LauncherSettings) {
     val (layout, byKey) = rememberLayout()
     val fixed = remember(layout, settings.fixedRow) {
         if (!settings.fixedRow) emptySet()
-        else layout.dock.flatMapTo(HashSet()) { k -> layout.folders[k]?.apps ?: listOf(k) }
+        else layout.dock.filter { it != HomeLayout.EMPTY }.flatMapTo(HashSet()) { k -> layout.folders[k]?.apps ?: listOf(k) }
     }
     val row by frequent.row.collectAsState()
     val appsLoaded = byKey.isNotEmpty()

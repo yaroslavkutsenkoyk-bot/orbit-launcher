@@ -28,6 +28,9 @@ data class Folder(val name: String, val apps: List<String>)
 /**
  * Home grid + dock + folders. Home cells and dock slots hold either an app key or a folder id
  * ([isFolder]). Each app appears at most once across the home screen, dock and folders.
+ *
+ * The dock (fixed row) is a row of fixed slots, like the home grid: [EMPTY] marks an empty slot,
+ * and icons never shift when another is added, moved or removed.
  */
 data class HomeLayout(
     val home: Map<Int, String>,
@@ -55,9 +58,10 @@ data class HomeLayout(
         maxDock: Int = MAX_DOCK,
     ): Outcome {
         val home = home.toMutableMap()
-        val dock = dock.toMutableList()
+        val dock = padded(dock, maxDock)
         val folders = folders.mapValues { it.value.copy(apps = it.value.apps.toMutableList()) }.toMutableMap()
         val dragged = isFolder(key)
+        val dockIndex = (to as? DropTarget.DockSlot)?.index?.coerceIn(0, maxDock - 1)
 
         // Where it was, so a swap can put the other icon there.
         val homeOrigin = home.entries.firstOrNull { it.value == key }?.key
@@ -68,13 +72,13 @@ data class HomeLayout(
         if (to == DropTarget.None) return Outcome.Unchanged
         // Dropped back exactly where it was.
         if (to is DropTarget.HomeCell && homeOrigin == to.cell) return Outcome.Unchanged
-        if (to is DropTarget.DockSlot && to.merge && dockOrigin == to.index) return Outcome.Unchanged
+        if (to is DropTarget.DockSlot && dockOrigin == dockIndex) return Outcome.Unchanged
         if (to == DropTarget.Remove && homeOrigin == null && dockOrigin == null && folderOrigin == null) return Outcome.Unchanged
 
         // Lift it out of wherever it is.
         fun detach() {
             home.values.removeAll { it == key }
-            dock.remove(key)
+            for (i in dock.indices) if (dock[i] == key) dock[i] = EMPTY
             folders.values.forEach { (it.apps as MutableList<String>).remove(key) }
         }
 
@@ -124,7 +128,7 @@ data class HomeLayout(
                     }
                     dockOrigin != null -> {
                         detach()
-                        dock.add(dockOrigin.coerceAtMost(dock.size), occupant)
+                        dock[dockOrigin] = occupant
                         home[to.cell] = key
                     }
                     else -> {
@@ -138,32 +142,41 @@ data class HomeLayout(
             }
 
             is DropTarget.DockSlot -> {
-                val occupant = if (to.merge) dock.getOrNull(to.index) else null
+                val i = dockIndex!!
+                val occupant = dock[i].takeIf { it != EMPTY }
                 when {
-                    occupant != null && !dragged && isFolder(occupant) -> {
+                    occupant == null -> {
+                        detach()
+                        dock[i] = key
+                    }
+                    // App dropped onto a folder → into the folder.
+                    to.merge && !dragged && isFolder(occupant) -> {
                         if (folderOrigin == occupant) return Outcome.Unchanged
                         detach()
                         addToFolder(occupant)
                     }
-                    occupant != null && !dragged -> {
+                    // App dropped onto an app → new folder in that slot.
+                    to.merge && !dragged -> {
                         detach()
-                        val i = dock.indexOf(occupant)
                         dock[i] = makeFolder(occupant)
                     }
-                    else -> {
-                        val wasInDock = dockOrigin != null
+                    // Otherwise swap places with what's there.
+                    homeOrigin != null -> {
                         detach()
-                        if (wasInDock || dock.size < maxDock) {
-                            dock.add(to.index.coerceIn(0, dock.size), key)
-                        } else if (homeOrigin != null) {
-                            // Dock full: swap with the dock icon under your finger.
-                            val target = to.index.coerceIn(0, dock.size - 1)
-                            val displaced = dock[target]
-                            dock[target] = key
-                            home[homeOrigin] = displaced
-                        } else {
-                            return Outcome.Refused("The fixed row holds $maxDock apps")
-                        }
+                        home[homeOrigin] = occupant
+                        dock[i] = key
+                    }
+                    dockOrigin != null -> {
+                        detach()
+                        dock[dockOrigin] = occupant
+                        dock[i] = key
+                    }
+                    else -> {
+                        // From the drawer or a folder onto a taken slot: the nearest empty one.
+                        val free = dock.indices.filter { dock[it] == EMPTY && it < maxDock }.minByOrNull { abs(it - i) }
+                            ?: return Outcome.Refused("The fixed row is full")
+                        detach()
+                        dock[free] = key
                     }
                 }
             }
@@ -179,7 +192,7 @@ data class HomeLayout(
         val home = home.toMutableMap()
         val dock = dock.toMutableList()
         val folders = folders.toMutableMap()
-        val placed = home.values.toSet() + dock
+        val placed = home.values.toSet() + dock.filter { it != EMPTY }
         folders.keys.retainAll(placed)
         for ((id, f) in folders.entries.toList()) {
             if (f.apps.size >= 2) continue
@@ -190,7 +203,7 @@ data class HomeLayout(
             }
             val i = dock.indexOf(id)
             if (i >= 0) {
-                if (replacement != null) dock[i] = replacement else dock.removeAt(i)
+                dock[i] = replacement ?: EMPTY
             }
         }
         return HomeLayout(home, dock, folders)
@@ -201,7 +214,7 @@ data class HomeLayout(
         fun ok(k: String) = isFolder(k) || k in installed
         return HomeLayout(
             home.filterValues(::ok),
-            dock.filter(::ok),
+            dock.map { if (it == EMPTY || ok(it)) it else EMPTY },
             folders.mapValues { (_, f) -> f.copy(apps = f.apps.filter { it in installed }) },
         ).tidy()
     }
@@ -219,17 +232,30 @@ data class HomeLayout(
         val cell = home.entries.firstOrNull { it.value == folderId }?.key
         val dockIndex = dock.indexOf(folderId)
         home.values.removeAll { it == folderId }
-        if (dockIndex >= 0) dock.removeAt(dockIndex)
+        if (dockIndex >= 0) dock[dockIndex] = EMPTY
         val apps = f.apps.toMutableList()
         // The first app takes the folder's place.
         if (cell != null && apps.isNotEmpty()) home[cell] = apps.removeAt(0)
-        else if (dockIndex >= 0 && apps.isNotEmpty()) dock.add(dockIndex, apps.removeAt(0))
+        else if (dockIndex >= 0 && apps.isNotEmpty()) dock[dockIndex] = apps.removeAt(0)
         for (app in apps) {
             val free = nearestFree(home, cell ?: 0, columns, rows) ?: return Outcome.Refused("No room on the home screen")
             home[free] = app
         }
         return Outcome.Changed(HomeLayout(home, dock, folders - folderId))
     }
+
+    /** The dock as exactly [size] slots. Icons beyond the size move into empty slots if there's room. */
+    fun withDockSize(size: Int): HomeLayout {
+        val slots = padded(dock, size)
+        val overflow = slots.drop(size).filter { it != EMPTY }.toMutableList()
+        val kept = slots.take(size).toMutableList()
+        for (i in kept.indices) if (kept[i] == EMPTY && overflow.isNotEmpty()) kept[i] = overflow.removeAt(0)
+        // Anything that still doesn't fit stays saved after the visible slots, not lost.
+        return copy(dock = kept + overflow)
+    }
+
+    /** First empty slot of the dock, or null when it's full. */
+    fun firstFreeDockSlot(size: Int): Int? = padded(dock, size).take(size).indexOfFirst { it == EMPTY }.takeIf { it >= 0 }
 
     /** All apps placed anywhere: home, dock or inside a folder. */
     fun containsApp(key: String): Boolean =
@@ -242,6 +268,13 @@ data class HomeLayout(
 
     companion object {
         const val FOLDER_PREFIX = "folder:"
+
+        /** An empty dock slot. */
+        const val EMPTY = ""
+
+        /** At least [size] slots, padding with empty ones (never drops anything). */
+        fun padded(dock: List<String>, size: Int): MutableList<String> =
+            dock.toMutableList().apply { while (this.size < size) add(EMPTY) }
 
         fun isFolder(key: String) = key.startsWith(FOLDER_PREFIX)
 

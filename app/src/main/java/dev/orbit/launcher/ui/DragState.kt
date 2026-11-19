@@ -80,18 +80,14 @@ class AppDragState(
         val draggingApp = item is DragItem.App
         dockBounds?.let { b ->
             if (b.contains(p)) {
-                val n = dockCount
-                if (n == 0) return DropTarget.DockSlot(0)
-                val slot = (p.x - b.left) / (b.width / n)
-                val inSlot = slot - slot.toInt()
-                // Right over an icon (middle half of its slot): make or fill a folder.
-                val onIcon = draggingApp && slot.toInt() < n && inSlot in 0.25f..0.75f
-                if (onIcon && (source as? DragSource.Dock)?.index != slot.toInt()) {
-                    return DropTarget.DockSlot(slot.toInt(), merge = true)
-                }
-                // Dragging in from outside picks the gap between icons; within the dock, the icon itself.
-                val index = if (source is DragSource.Dock) slot.toInt() else (slot + 0.5f).toInt()
-                return DropTarget.DockSlot(index.coerceIn(0, n))
+                // The fixed row is a row of fixed slots, like the home grid.
+                val n = dockCount.coerceAtLeast(1)
+                val pos = (p.x - b.left) / (b.width / n)
+                val slot = pos.toInt().coerceIn(0, n - 1)
+                // Right over the middle of a slot = on top of its icon (makes or fills a folder).
+                val middle = (pos - slot) in 0.25f..0.75f
+                val merge = draggingApp && middle && (source as? DragSource.Dock)?.index != slot
+                return DropTarget.DockSlot(slot, merge)
             }
         }
         homeBounds?.let { b ->

@@ -44,6 +44,12 @@ android {
         }
     }
 
+    // F-Droid and reproducible builds: don't embed Google's signed dependency list in the APK.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -96,6 +102,7 @@ dependencies {
     // Gesture tests run on the JVM with Robolectric (no phone needed): ./gradlew test
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

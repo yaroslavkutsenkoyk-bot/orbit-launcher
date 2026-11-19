@@ -1,0 +1,26 @@
+<p>Orbit is a fast, private home screen built around one idea from Pixel phones: a single search bar that finds <b>everything</b> on your phone, and turns into a web search when nothing matches.</p>
+
+<p><b>Search everything</b></p>
+<ul>
+<li>Apps, app shortcuts, contacts (call or message right from the results), files, photos and music</li>
+<li>Every setting on your phone — results open the exact screen and highlight the setting</li>
+<li>Calculator and unit converter: "15% of 80", "5 km to mi", "100 f in c"</li>
+<li>Forgives typos and initials ("telegarm", "ytm"), and learns which app you open for what you type</li>
+<li>Grey hint in the search box shows what Enter will open, like a browser's address bar</li>
+<li>Web search with Google, DuckDuckGo, Bing, Brave, Startpage, Ecosia, Yandex or your own engine</li>
+</ul>
+
+<p><b>Make it yours</b></p>
+<ul>
+<li>One-tap designs: Pixel, Glass, Minimal, Black, Bold, Classic, Playful, Terminal</li>
+<li>Colours from your wallpaper, 14 presets or any colour you pick, in nine Material You styles; light, dark or pure black; three contrast levels</li>
+<li>Icon shapes, icon size, icon packs, themed icons, label size</li>
+<li>Home grid size, clock and date, search bar style and position, wallpaper dimming</li>
+<li>See-through app drawer with wallpaper blur, sorting, hidden and renamed apps</li>
+<li>Folders with grow-from-icon animation, several styles and colours</li>
+<li>A frequent-apps row that adapts to your habits and the time of day, plus an optional fixed row</li>
+<li>Configurable gestures, animation speed and vibration</li>
+<li>Backup and restore your whole setup as one file</li>
+</ul>
+
+<p><b>Private</b>: no ads, no accounts, no analytics. Nothing leaves your phone except web searches and search suggestions, which you can turn off.</p>

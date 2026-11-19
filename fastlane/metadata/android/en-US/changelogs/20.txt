@@ -1,0 +1,9 @@
+Orbit 2.0 — make it yours
+• Designs: 8 complete looks in one tap
+• Colours from wallpaper, presets or any colour; 9 styles; pure black; contrast
+• Fonts and text size
+• Icon shapes, size, icon packs, labels
+• Home grid size, clock, date styles, search bar style/position, wallpaper dim
+• See-through drawer with blur, sorting, hide and rename apps
+• Folder styles and colours; search engines; gestures; animation speed
+• Backup & restore

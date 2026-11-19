@@ -1,0 +1,31 @@
+# Draft F-Droid build recipe. To submit: fork https://gitlab.com/fdroid/fdroiddata, copy this
+# file to metadata/io.github.kutsenkoyaroslav2.orbit.yml, run `fdroid lint` and
+# `fdroid build -v -l io.github.kutsenkoyaroslav2.orbit`, then open a merge request.
+# Store texts and icon come from fastlane/ in this repository automatically.
+
+Categories:
+  - Theming
+  - System
+License: GPL-3.0-only
+AuthorName: Yaroslav Kutsenko
+SourceCode: https://github.com/kutsenkoyaroslav2/orbit-launcher
+IssueTracker: https://github.com/kutsenkoyaroslav2/orbit-launcher/issues
+Changelog: https://github.com/kutsenkoyaroslav2/orbit-launcher/releases
+
+AutoName: Orbit Launcher
+
+RepoType: git
+Repo: https://github.com/kutsenkoyaroslav2/orbit-launcher.git
+
+Builds:
+  - versionName: '2.0'
+    versionCode: 20
+    commit: v2.0
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: '2.0'
+CurrentVersionCode: 20

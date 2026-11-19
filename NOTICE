@@ -1,0 +1,10 @@
+Orbit Launcher
+Copyright (C) 2026 Yaroslav Kutsenko
+Licensed under the GNU General Public License v3.0 (see LICENSE).
+
+This project includes or uses:
+
+- app/src/main/assets/settings_fragments.tsv — screen and file names extracted from
+  the Android Open Source Project (packages/apps/Settings), Apache License 2.0.
+- material-color-utilities (com.materialkolor), MIT License.
+- AndroidX / Jetpack Compose, Kotlin and kotlinx libraries, Apache License 2.0.

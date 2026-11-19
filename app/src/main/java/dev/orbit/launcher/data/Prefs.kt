@@ -136,6 +136,7 @@ class Prefs(context: Context) {
     fun exportBackup(): String = json.encodeToString(
         Backup.serializer(),
         Backup(
+            format = Backup.FORMAT,
             settings = _settings.value,
             home = _home.value.mapKeys { it.key.toString() },
             dock = _dock.value,
@@ -198,7 +199,8 @@ class Prefs(context: Context) {
 /** The backup file. "format" lets future versions recognise old backups. */
 @kotlinx.serialization.Serializable
 data class Backup(
-    val format: String = FORMAT,
+    /** Empty when missing, so a random JSON file is never taken for a backup. */
+    val format: String = "",
     val version: Int = 1,
     val settings: LauncherSettings = LauncherSettings(),
     val home: Map<String, String> = emptyMap(),

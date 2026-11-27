@@ -8,14 +8,14 @@ Categories:
   - System
 License: GPL-3.0-only
 AuthorName: Yaroslav Kutsenko
-SourceCode: https://github.com/kutsenkoyaroslav2/orbit-launcher
-IssueTracker: https://github.com/kutsenkoyaroslav2/orbit-launcher/issues
-Changelog: https://github.com/kutsenkoyaroslav2/orbit-launcher/releases
+SourceCode: https://github.com/yaroslavkutsenkoyk-bot/orbit-launcher
+IssueTracker: https://github.com/yaroslavkutsenkoyk-bot/orbit-launcher/issues
+Changelog: https://github.com/yaroslavkutsenkoyk-bot/orbit-launcher/releases
 
 AutoName: Orbit Launcher
 
 RepoType: git
-Repo: https://github.com/kutsenkoyaroslav2/orbit-launcher.git
+Repo: https://github.com/yaroslavkutsenkoyk-bot/orbit-launcher.git
 
 Builds:
   - versionName: '2.0'

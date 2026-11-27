@@ -640,7 +640,7 @@ private fun LazyListScope.backupPage(env: SettingsEnv) {
 
 // --------------------------------------------------------------------------------- about
 
-private const val SOURCE_URL = "https://github.com/kutsenkoyaroslav2/orbit-launcher"
+private const val SOURCE_URL = "https://github.com/yaroslavkutsenkoyk-bot/orbit-launcher"
 
 private fun LazyListScope.aboutPage(env: SettingsEnv) {
     item {
